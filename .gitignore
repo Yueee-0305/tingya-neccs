@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.env
+.env.*
+*.log
+.openai/
+*.bak
+听芽备份-*.json
+

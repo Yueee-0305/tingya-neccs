@@ -1,0 +1,38 @@
+{
+  "name": "听芽 · NECCS 大英赛备考",
+  "short_name": "听芽",
+  "description": "精听、刷题、写译批改与错题复习",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#f5f7fb",
+  "background_color": "#f5f7fb",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "assets/192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "真题题库",
+      "url": "./#bank"
+    },
+    {
+      "name": "听力专项",
+      "url": "./#listen"
+    },
+    {
+      "name": "错题本",
+      "url": "./#errors"
+    }
+  ]
+}
