@@ -48,7 +48,9 @@ const clock=s=>[Math.floor(s/60),Math.floor(s%60)].map(x=>String(Math.max(0,x||0
 const groupNames={A:'研究生',B:'英语专业',C:'非英语专业本科',D:'体艺及高职高专'};
 const dateKey=(ts=Date.now())=>{const d=new Date(ts);return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`};
 const tabName={home:'学习首页',bank:'真题题库',listen:'听力专项',ai:'AI 批改',notes:'复习本',history:'学习记录'};
-const index=Object.fromEntries([...BANK,...originals].map(q=>[q.id,q])),uniq=a=>[...new Set(a)],pct=(n,d)=>d?Math.round(n*100/d)+'%':'—',fresh=()=>({name:'同学',group:'A',goal:10,log:[],errors:{},words:[],sets:[],drafts:{},reviews:[],work:null,auto:true,listen:{},visits:{},saved:{},timestamps:{}});
+for(const p of cPapers)papers[p.code]=p;
+const cVocab=cQuestions.filter(q=>q.part===1);
+const index=Object.fromEntries([...BANK,...originals,...cQuestions].map(q=>[q.id,q])),uniq=a=>[...new Set(a)],pct=(n,d)=>d?Math.round(n*100/d)+'%':'—',fresh=()=>({name:'同学',group:'A',goal:10,log:[],errors:{},words:[],sets:[],drafts:{},reviews:[],work:null,auto:true,listen:{},visits:{},saved:{},timestamps:{}});
 const STORE='tingya-neccs.progress.v3';
 let state=fresh(),canSave=true;
 try{Object.assign(state,JSON.parse(localStorage.getItem(STORE)||'{}'))}catch(e){canSave=false}
@@ -90,7 +92,7 @@ window.addEventListener('storage',ev=>{
   state=mergeChanges(state,synced,next);synced=JSON.parse(ev.newValue);
   if(!state.work)sessionStart=0;
   if(modal.open||here()==='ai'||here()==='listen'||here()==='cards')return;
-  if((here()==='test'&&!same(state.work,oldWork))||['home','history','notes','errors','words','bank'].includes(here())||oldGroup!==state.group)render(false);
+  if((here()==='test'&&!same(state.work,oldWork))||['home','history','notes','errors','words','bank','papers'].includes(here())||oldGroup!==state.group)render(false);
  }catch{}
 });
 function dialog(title,content){if(modal.open)modal.close();modal.innerHTML=`<div class="bar"><h2>${safe(title)}</h2>${iconBtn('close','close','关闭')}</div>${content}`;modal.showModal();modal.scrollTop=0}
@@ -98,9 +100,9 @@ modal.addEventListener('click',e=>{if(e.target===modal){const r=modal.getBoundin
 const here=()=>location.hash.slice(1).split('?')[0]||'home';
 const nav=(page)=>{modal.close();if(here()===page)render();else location.hash=page};
 function header(page){
- let active={test:'bank',result:'bank',words:'notes',errors:'notes',cards:'notes',report:'ai'}[page]||page;
+ let active={papers:'bank',test:'bank',result:'bank',words:'notes',errors:'notes',cards:'notes',report:'ai'}[page]||page;
  const navItems=Object.entries(tabName).slice(0,5);
- const current=state.group;
+ const current=page==='papers'||(page==='test'&&index[state.work?.ids[state.work.i]]?.key)?'C':state.group;
  $('#hdr').innerHTML=`<div class="container headin">
  <a href="#home" class="brand"><img src="assets/mark.svg" width="39" height="39" alt=""><strong>听芽</strong><span>NECCS</span></a>
  <nav aria-label="主导航">${navItems.map(([k,t])=>`<a href="#${k}" ${active===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav>
@@ -114,9 +116,9 @@ const sub=(icon,t)=>`<p class="row subtle">${ic(icon,16)}${t}</p>`;
 const art=k=>`<span class="art art${k}" aria-hidden="true"></span>`;
 const weekly=()=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-((d.getDay()+6)%7));let html='';for(let i=0;i<7;i++){const date=dateKey(d),done=state.log.some(l=>dateKey(l.t)===date&&l.done>0)||state.reviews.some(l=>dateKey(l.t)===date)||state.visits[date];html+=`<div class="${date===dateKey()?'today':''} ${done?'did':''}"><span>${'一二三四五六日'[i]}</span><b>${done?ic('check',15):d.getDate()}</b></div>`;d.setDate(d.getDate()+1)}return `<div class="week">${html}</div>`};
 let bankView='built';const pool=()=>bankView==='original'?originals.filter(q=>q.group===state.group):groupBank();
-const groupBank=()=>BANK.filter(q=>q.group===state.group||q.group==='通用');
+const groupBank=()=>BANK.filter(q=>q.group===state.group||q.group==='通用').concat(state.group==='C'?cVocab:[]);
 const doneIds=()=>new Set(state.log.flatMap(l=>l.ids.filter(id=>l.a[id]!=null)));
-const stat=()=>{let score=0,total=0,possible=0,sec=state.visits[dateKey()]||0;for(let r of state.log.filter(l=>dateKey(l.t)===dateKey())){score+=r.score;total+=r.done;possible+=r.ids.length;sec+=r.sec}return {score,total,possible,sec}};
+const stat=()=>{let score=0,total=0,possible=0,sec=state.visits[dateKey()]||0;for(let r of state.log.filter(l=>dateKey(l.t)===dateKey())){score+=r.score;total+=r.done;possible+=maxPoints(r);sec+=r.sec}return {score,total,possible,sec}};
 function progress(){
  const {score,total,possible,sec}=stat(),f=Math.min(total/state.goal,1);
  return `<aside class="box progress">${hbar('今日学习','goal',ic('edit',17)+'调整目标')}
@@ -125,7 +127,7 @@ function progress(){
 }
 function recommended(list,compact=false){
  const seen=doneIds();
- return `<div class="box papers">${list.map(([key,qs])=>{const exact=qs.filter(q=>q.source==='真题节选').length,desc=qs[0].ori?'原卷对照':!qs[0].year?'原创练习':exact===qs.length?'原题节选':!exact?'真题改编':exact+' 道原题 · '+(qs.length-exact)+' 道改编';const p=papers[key],done=qs.filter(q=>seen.has(q.id)).length;const type=uniq(qs.map(q=>q.type)).join('、');
+ return `<div class="box papers">${list.map(([key,qs])=>{const exact=qs.filter(q=>q.source==='真题节选').length,desc=qs[0].key?'原卷题面':qs[0].ori?'原卷对照':!qs[0].year?'原创练习':exact===qs.length?'原题节选':!exact?'真题改编':exact+' 道原题 · '+(qs.length-exact)+' 道改编';const p=papers[key],done=qs.filter(q=>seen.has(q.id)).length;const type=uniq(qs.map(q=>q.type)).join('、');
  let pill=p.year?(p.stage==='决赛'?'决赛':'初赛'):'专项';
  return `<div class="paper">${tile(p.year?'file':qs[0].type==='听力理解'?'listen':'book',pill==='决赛'?'purple':!p.year?'green':'blue',23)}
  <div class="grow"><h3>${p.year?`${p.year} 年<span class="fullTitle">全国大学生英语竞赛</span><span class="briefTitle">大英赛</span> ${p.group} 类`:safe(p.title)} ${chip(pill,pill==='决赛'?'purple':p.year?'blue':'green')}</h3><p>${type} · ${qs.length} 题${compact?'':` · ${desc}`}</p></div>
@@ -145,7 +147,7 @@ function home(){
   <div class="date">${ic('calendar',17)}${d.getMonth()+1} 月 ${d.getDate()} 日 <span>星期${'日一二三四五六'[d.getDay()]}</span></div>
   <h1>${g}，${safe(state.name)}</h1><p>${title}</p>
   ${btn(w?'nav:test':'quick',ic('play',16)+(w?'继续练习':'开始练习'),'primary heroact')}</section>${progress()}</div>
- <section class="section">${hbar('专项训练')}<div class="quick">
+ <section class="section">${hbar('专项训练','nav:papers','C 类历年真题'+ic('right',15))}<div class="quick">
  ${[['bank','真题题库','按年份、题型和考点练习'],['listen','听力专项','逐句精听，划词翻译'],['write','写作批改','AI 评分与逐句点评'],['translate','翻译批改','中英互译与参考译文']].map(([k,t,d],i)=>btn('nav:'+k,art(i)+`<span><b>${t}</b><small>${d}</small></span>`,'box quickitem')).join('')}</div></section>
  <div class="split section"><section>${hbar('推荐练习','nav:bank','全部题库'+ic('right',15))}${recommended(items,true)}</section>
  <section>${hbar('我的复习','nav:notes','查看全部'+ic('right',15))}${notebooks()}</section></div>`+foot();
@@ -154,12 +156,12 @@ const official='https://www.chinaneccs.cn/', materials=official+'pages/list/list
 const foot=()=>`<footer><span>听芽 · NECCS 个人备考</span><div>${external(official,'竞赛官网')}${external(materials,'官方资料')}${external('https://github.com/Yueee-0305/tingya-neccs','GitHub 源码')}${btn('install',ic('mobile',16)+'安装应用','link')}</div></footer>`;
 let filters={year:'',type:'',tag:'',source:''};
 function subset(){
- return pool().filter(q=>Object.keys(filters).every(k=>!filters[k]||String(q[k])===filters[k]));
+ return pool().filter(q=>Object.keys(filters).every(k=>!filters[k]||String(q[k])===filters[k]||(k==='source'&&filters[k]==='真题节选'&&q.key)));
 }
 function bank(){
  const all=pool(),orig=bankView==='original',rows=subset(),filter=(k,t,arr)=>field(k,[['',t],...arr],filters[k],t);const tags=uniq(all.filter(q=>(!filters.type||q.type===filters.type)&&(!filters.year||String(q.year)===filters.year)).map(q=>q.tag));
  return pTitle('真题题库',`${state.group} 类 · ${groupNames[state.group]}　${all.filter(q=>q.year).length} 道${orig?'原卷对照题':'历年题目与改编练习'}`,btn('group',ic('settings',18)+'切换组别','secondary'))+
- `<div class="box panel"><div class="bankmode">${seg([['built','站内练习'],['original','原卷答题']],bankView,'bankview')}${orig?'<p>请搭配原卷作答，按原卷题号和选项计分。扫描件可能带有手写笔记，请以独立判断为准。</p>':''}</div><div class="filters">${filter('year','全部年份',uniq(all.map(q=>q.year)).map(y=>[y,y?y+' 年':'通用专项']))}${filter('type','全部题型',uniq(all.map(q=>q.type)))}${filter('tag','全部考点',tags)}${orig?'':filter('source','全部来源',['真题节选','真题改编','原创专项'])}${btn('resetFilter','重置','link')}</div>
+ `${paperEntry()}<div class="box panel"><div class="bankmode">${seg([['built','站内练习'],['original','原卷答题']],bankView,'bankview')}${orig?'<p>请搭配原卷作答，按原卷题号和选项计分。扫描件可能带有手写笔记，请以独立判断为准。</p>':''}</div><div class="filters">${filter('year','全部年份',uniq(all.map(q=>q.year)).map(y=>[y,y?y+' 年':'通用专项']))}${filter('type','全部题型',uniq(all.map(q=>q.type)))}${filter('tag','全部考点',tags)}${orig?'':filter('source','全部来源',['真题节选','真题改编','原创专项'])}${btn('resetFilter','重置','link')}</div>
  <div class="bar wrap"><span class="muted">已筛选 <b>${rows.length}</b> 题</span><div class="row wrap">${orig?'':btn('exact','只看原题','secondary small')}${btn('alltest',`练习筛选结果`,'primary small',rows.length?'':'disabled')}</div></div></div>
  ${state.work?`<div class="bar notice"><span>有一组未完成的练习</span>${btn('nav:test','继续作答','link')}</div>`:''}
  <div class="section">${hbar('练习列表','sourceInfo',ic('info',16)+'题目与来源')}${rows.length?recommended(grouped(rows)):empty('search','没有匹配的题目','可以更换年份或重置筛选条件。','resetFilter','查看所有题目')}</div>`+foot()
@@ -188,55 +190,83 @@ function elapsed(){return Math.floor((state.work?.sec||0)+(sessionStart?(Date.no
 setInterval(()=>{if(here()==='test'&&state.work&&$('#clock'))$('#clock').textContent=clock(elapsed())},500);
 document.addEventListener('visibilitychange',()=>{if(document.hidden){updateTiming();saveListen();}else if(here()==='test'&&state.work)sessionStart=Date.now()});
 window.addEventListener('pagehide',()=>{updateTiming();saveListen()});
-const options='ABCDE';
-const questionHeader=q=>`<div class="row wrap meta">${chip(q.type,'blue')}${chip(q.tag)}<small>${q.year?`${q.year} ${q.group} 类 · ${q.ori?'原卷':q.source==='真题节选'?'原题':'改编自'}第 ${q.n} 题`:q.title+' · 原创'}</small>${q.url&&!q.ori?external(q.url,'查原卷') :''}</div>`;
+const options='ABCDEFG';
+const questionHeader=q=>q.key?examHeader(q):`<div class="row wrap meta">${chip(q.type,'blue')}${chip(q.tag)}<small>${q.year?`${q.year} ${q.group} 类 · ${q.ori?'原卷':q.source==='真题节选'?'原题':'改编自'}第 ${q.n} 题`:q.title+' · 原创'}</small>${q.url&&!q.ori?external(q.url,'查原卷') :''}</div>`;
 const orgLink=q=>external(q.url,'打开 '+q.title+' 原卷','secondary small');
-const stem=q=>q.ori?`<div class="origbox"><b>请对照原卷第 ${q.n} 题选择答案</b><p>${q.code==='C2021chu'?'查看题目节选。':'在新标签页查看原题，再返回这里作答。'}交卷后查看考点解析。</p>${orgLink(q)}</div>`:`${q.passage?`<p class="passage" lang="en">${safe(q.passage)}</p>`:''}${q.track!=null?`<audio class="testaudio" preload="metadata" controls src="assets/listen${q.track}.mp3"></audio>`:''}<div class="stem" lang="en">${safe(q.stem)}</div>`;
-const explain=(q,a,orig=false)=>`<div class="explain ${q.answer===a?'yes':'no'}"><p>${a==null?'未作答':'你的答案 '+options[a]}　<span>正确答案 ${options[q.answer]}${orig||q.ori?'':' · '+safe(q.opts[q.answer])}</span></p><div>${safe(q.why)}</div>${q.track!=null?btn('track:'+q.track,'去逐句精听','link'):''}</div>`;
+const stem=(q,active=false)=>q.key?examImage(q,active):q.ori?`<div class="origbox"><b>请对照原卷第 ${q.n} 题选择答案</b><p>${q.code==='C2021chu'?'查看题目节选。':'在新标签页查看原题，再返回这里作答。'}交卷后查看考点解析。</p>${orgLink(q)}</div>`:`${q.passage?`<p class="passage" lang="en">${safe(q.passage)}</p>`:''}${q.track!=null?`<audio class="testaudio" preload="metadata" controls src="assets/listen${q.track}.mp3"></audio>`:''}<div class="stem" lang="en">${safe(q.stem)}</div>`;
+const explain=(q,a,orig=false)=>q.key?examFeedback(q,a):`<div class="explain ${q.answer===a?'yes':'no'}"><p>${a==null?'未作答':'你的答案 '+options[a]}　<span>正确答案 ${options[q.answer]}${orig||q.ori?'':' · '+safe(q.opts[q.answer])}</span></p><div>${safe(q.why)}</div>${q.track!=null?btn('track:'+q.track,'去逐句精听','link'):''}</div>`;
 function test(){
  const w=state.work;if(!w)return empty('check','本次练习已结束','可在练习记录中继续查看解析。','nav:history','查看练习记录');
  if(!sessionStart)sessionStart=Date.now();
  const q=index[w.ids[w.i]],a=w.a[q.id],count=Object.keys(w.a).length,flag=w.flag.includes(q.id);
- const origSheet=w.ids.every(id=>index[id].ori),sheet=mode==='sheet',prev=btn('move:-1',ic('left',16)+'上一题','secondary',!w.i?'disabled':''),last=w.i===w.ids.length-1;
- return `<div class="bar wrap testhead">${btn('nav:bank',ic('left',18)+'保存并退出','link')}<span class="row">${ic('clock',17)}<span id="clock">${clock(elapsed())}</span></span></div>`+
- pTitle(safe(w.title),`已答 ${count} / ${w.ids.length} 题　·　每题 1 分`,seg([['one','逐题模式'],['sheet','答题卡']],mode,'mode'))+
- `<div class="testbar"><i style="width:${count/w.ids.length*100}%"></i></div>`+
+ const hasPaper=w.ids.some(id=>index[id].key),origSheet=w.ids.every(id=>index[id].ori),sheet=mode==='sheet',prev=btn('move:-1',ic('left',16)+'上一题','secondary',!w.i?'disabled':''),last=w.i===w.ids.length-1;
+ return `<div class="bar wrap testhead">${btn(hasPaper?'nav:papers':'nav:bank',ic('left',18)+'保存并退出','link')}<span class="row">${ic('clock',17)}<span id="clock">${clock(elapsed())}</span></span></div>`+
+ pTitle(safe(w.title),`已答 <span id="workCount">${count}</span> / ${w.ids.length} 题　·　${hasPaper?'计分题每题 1 分':'每题 1 分'}`,seg([['one','逐题模式'],['sheet','答题卡']],mode,'mode'))+
+ `<div class="testbar"><i id="workProgress" style="width:${count/w.ids.length*100}%"></i></div>`+
  (sheet?`<section class="box panel">${hbar('答题卡','mode:one','返回第 '+(w.i+1)+' 题')}
  <p class="muted">${origSheet?'对照纸质或电子原卷，直接填入选项。':'点击题号查看题目，也可在此直接作答。'}</p>
  ${origSheet?'<div class="row wrap original-links">'+uniq(w.ids.map(id=>index[id].code)).map(code=>orgLink(papers[code])).join('')+'</div>':''}
- ${w.ids.map((id,i)=>{const item=index[id];return `<div class="answer-row">${btn('goto:'+i,`${i+1}${w.flag.includes(id)?ic('flag',13):''}`,'num '+(w.a[id]!=null?'active':''))}<div class="grow">${btn('goto:'+i,safe(item.stem),'excerpt')}${item.year?`<small>${item.year} ${item.group} 类 · 第 ${item.n} 题</small>`:''}</div><div class="row choices">${item.opts.map((_,j)=>btn(`select:${i}:${j}`,options[j],'num '+(j===w.a[id]?'active':''),`aria-label="第 ${i+1} 题选 ${options[j]}"`)).join('')}</div></div>`}).join('')}<div class="actions">${btn('submit','交卷评分','primary')}</div></section>`:
+ ${w.ids.map((id,i)=>{
+   const item=index[id],answered=w.a[id]!=null;
+   const title=item.key?item.title+' · 第 '+item.n+' 题':item.stem;
+   const subtitle=item.key?item.tag+(item.self?' · 自评':''):item.year?`${item.year} ${item.group} 类 · 第 ${item.n} 题`:'';
+   return `<div class="answer-row">
+    ${btn('goto:'+i,`${i+1}${w.flag.includes(id)?ic('flag',13):''}`,'num '+(answered?'active':''))}
+    <div class="grow">${btn('goto:'+i,safe(title),'excerpt')}<small>${safe(subtitle)}</small></div>
+    ${item.opts.length?`<div class="row choices">${item.opts.map((_,j)=>btn(`select:${i}:${j}`,showLetters(item,j),'num '+(j===w.a[id]?'active':''),`aria-label="第 ${i+1} 题选 ${showLetters(item,j)}"`)).join('')}</div>`:btn('goto:'+i,answered?'查看作答':'填写答案','secondary small')}
+   </div>`}).join('')}<div class="actions">${btn('submit','交卷评分','primary')}</div></section>`:
  `<div class="split quiz"><section class="box panel"><div class="bar wrap"><b>第 ${w.i+1} 题</b>${btn('flag',ic('flag',16)+(flag?'已标记':'标记本题'),'link '+(flag?'amber':''))}</div>
- ${questionHeader(q)}${stem(q)}
- <div class="opts ${q.ori?'origopts':''}">${q.opts.map((o,i)=>btn('select:'+w.i+':'+i,`<span>${options[i]}</span>${q.ori?'':`<div>${safe(o)}</div>`}${a===i?ic('check',18):''}`,'option '+(a===i?'chosen':''),`aria-pressed="${a===i}"`)).join('')}</div>
+ ${questionHeader(q)}${stem(q,true)}
+ ${q.key?examAnswer(q,a,w.i):`<div class="opts ${q.ori?'origopts':''}">${q.opts.map((o,i)=>btn('select:'+w.i+':'+i,`<span>${options[i]}</span>${q.ori?'':`<div>${safe(o)}</div>`}${a===i?ic('check',18):''}`,'option '+(a===i?'chosen':''),`aria-pressed="${a===i}"`)).join('')}</div>`}
  <div class="bar">${prev}${last?btn('submit','交卷评分','primary'):btn('move:1','下一题'+ic('right',16),'primary')}</div></section>
  <aside class="box panel side">${hbar('答题进度','mode:sheet','答题卡') }<div class="nums">${w.ids.map((id,i)=>btn('goto:'+i,i+1,'num '+(w.a[id]!=null?'active ':'')+(w.i===i?'now ':'')+(w.flag.includes(id)?'flagged':''))).join('')}</div><div class="legend">已答 ${count}　未答 ${w.ids.length-count}　标记 ${w.flag.length}</div>${btn('submit','交卷评分','secondary full')}</aside></div>`)
 }
 function finish(){
- if(!state.work)return;updateTiming();const w=state.work;if(!w)return;modal.close();let n=0;
+ if(!state.work)return;updateTiming();const w=state.work;if(!w)return;modal.close();let n=0,max=0;
  for(const id of w.ids){
    const a=w.a[id],q=index[id];
+   if(!gradeEligible(q,a))continue;
+   max++;
    if(a===q.answer){n++;continue}
+   if(!countsError(q,a))continue;
    let old=state.errors[id]||{};
    state.errors[id]={id,a:a??null,t:Date.now(),count:(old.count||0)+1,known:false,set:old.set||q.tag};
  }
- let r={...w,t:Date.now(),score:n,sec:Math.floor(w.sec),done:Object.keys(w.a).length};
+ let r={...w,t:Date.now(),score:n,max,sec:Math.floor(w.sec),done:Object.keys(w.a).length};
  state.log.unshift(r);state.work=null;filterWrong=false;resultID=r.t;save();nav('result');
 }
 const metric=(k,v)=>`<div><strong>${v}</strong><span>${k}</span></div>`;
 function results(){
  const r=state.log.find(r=>r.t===resultID)||state.log[0];if(!r)return empty('history','还没有练习记录','完成一组客观题后可以查看解析。','nav:bank','前往题库');
- let qs=r.ids.map(id=>index[id]).filter(Boolean),wrong=qs.filter(q=>r.a[q.id]!==q.answer);
+ const qs=r.ids.map(id=>index[id]).filter(Boolean);
+ const max=maxPoints(r),wrong=qs.filter(q=>countsError(q,r.a[q.id])),skipped=qs.filter(q=>r.a[q.id]==null);
+ const hasPaper=qs.some(q=>q.key),self=qs.filter(q=>q.self).length,excluded=qs.length-self-max;
+ const summary=hasPaper?
+   `${r.done} / ${qs.length} 题已答 · 错题 ${wrong.length} 道已归档 · ${self} 道自评${excluded?' · 跳过听力 '+excluded+' 道':''}`:
+   wrong.length?`错题 ${r.done-r.score} 道，未答 ${qs.length-r.done} 道，均已归档。`:'全部答对了！';
  return pTitle('练习报告',safe(r.title),btn('nav:history',ic('history',18)+'练习记录','secondary'))+
- `<div class="box panel"><div class="metrics">${metric('练习得分',`${r.score}<small> / ${qs.length}</small>`)}${metric('正确率',pct(r.score,qs.length))}${metric('答题用时',clock(r.sec))}</div>
- <div class="bar wrap"><span class="muted">${wrong.length?`错题 ${r.done-r.score} 道，未答 ${qs.length-r.done} 道，均已归档。`:'全部答对了！'}</span><div class="row wrap">${btn('retry:all','再练一次','secondary small')}${wrong.length?btn('retry:wrong',`重练错题 (${wrong.length})`,'primary small'):''}</div></div></div>`+
- `<section class="section">${hbar('答案与解析',wrong.length?'onlyWrong':'',wrong.length?(filterWrong?'查看全部':'只看错题'):'')}${qs.map((q,i)=>filterWrong&&r.a[q.id]===q.answer?'':`<article class="box panel answer"><h3>第 ${i+1} 题　${chip(r.a[q.id]===q.answer?'正确':r.a[q.id]==null?'未答':'错误',r.a[q.id]===q.answer?'green':'red')}</h3>${questionHeader(q)}${stem(q)}
- <div class="miniopts">${(q.ori?[]:q.opts).map((x,i)=>`<span class="${q.answer===i?'greenTxt':r.a[q.id]===i?'redTxt':''}">${options[i]}. ${safe(x)}</span>`).join('')}</div>${explain(q,r.a[q.id])}</article>`).join('')}</section>`
+ `<div class="box panel"><div class="metrics">${metric('练习得分',max?`${r.score}<small> / ${max}</small>`:'—')}${metric('正确率',pct(r.score,max))}${metric('答题用时',clock(r.sec))}</div>
+ <div class="bar wrap"><span class="muted">${summary}</span><div class="row wrap">
+ ${btn('retry:all','再练一次','secondary small')}
+ ${skipped.length&&hasPaper?btn('retry:miss','补做未答 ('+skipped.length+')','secondary small'):''}
+ ${wrong.length?btn('retry:wrong',`重练错题 (${wrong.length})`,'primary small'):''}</div></div>
+ ${hasPaper?`<div class="bar wrap c-info">${btn('nav:papers',ic('left',15)+'返回 C 类真题','link')}${btn('examInfo','题源与评分说明','link')}</div>`:''}</div>`+
+ `<section class="section">${hbar('答案与解析',wrong.length?'onlyWrong':'',wrong.length?(filterWrong?'查看全部':'只看错题'):'')}
+ ${qs.map((q,i)=>{
+    const a=r.a[q.id],ok=a===q.answer;
+    if(filterWrong&&!countsError(q,a))return '';
+    const status=q.self?'自评':a==null?'未答':ok?'正确':'错误';
+    return `<article class="box panel answer"><h3>第 ${i+1} 题　${chip(status,q.self?'purple':ok?'green':a==null?'':'red')}</h3>
+      ${questionHeader(q)}${stem(q)}
+      ${q.key||q.ori?'':`<div class="miniopts">${q.opts.map((x,j)=>`<span class="${q.answer===j?'greenTxt':a===j?'redTxt':''}">${options[j]}. ${safe(x)}</span>`).join('')}</div>`}
+      ${explain(q,a)}</article>`
+ }).join('')}</section>`
 }
 function seg(args,active,action){return `<div class="seg">${args.map(([k,t])=>btn(action+':'+k,t,k===active?'on':'',`aria-pressed="${k===active}"`)).join('')}</div>`}
 function historyPage(){
  const rs=[...state.log,...state.reviews].sort((a,b)=>b.t-a.t);
  return pTitle('练习记录','本设备的答题与批改报告',btn('data',ic('download',17)+'备份与恢复','secondary'))+
- (rs.length?`<div class="box list">${rs.map(r=>btn((r.ids?'result':'report')+':'+r.t,`${tile(r.ids?'file':'magic',r.ids?'blue':'purple')}<span class="grow"><b>${safe(r.title)}</b><small>${new Date(r.t).toLocaleString('zh-CN',{hour12:false})}${r.ids?' · 用时 '+clock(r.sec):' · '+safe(r.engine)}</small></span><b>${r.score} / ${r.ids?r.ids.length:r.max}</b>${ic('right',16)}`,'bookrow')).join('')}</div>`:empty('history','还没有练习记录','交卷或完成写译批改后，报告会保存在这里。','nav:bank','开始练习'))
+ (rs.length?`<div class="box list">${rs.map(r=>btn((r.ids?'result':'report')+':'+r.t,`${tile(r.ids?'file':'magic',r.ids?'blue':'purple')}<span class="grow"><b>${safe(r.title)}</b><small>${new Date(r.t).toLocaleString('zh-CN',{hour12:false})}${r.ids?' · 用时 '+clock(r.sec):' · '+safe(r.engine)}</small></span><b>${r.ids&&!maxPoints(r)?'自评':r.score+' / '+(r.ids?maxPoints(r):r.max)}</b>${ic('right',16)}`,'bookrow')).join('')}</div>`:empty('history','还没有练习记录','交卷或完成写译批改后，报告会保存在这里。','nav:bank','开始练习'))
 }
 
 
@@ -316,17 +346,17 @@ let bookFilter='',mastered='todo',cardIds=[],ci=0,flipped=false,editing=null;
 const bookTabs=(k)=>seg([['notes','复习概览'],['errors','错题本'],['words','生词本']],k,'nav');
 function notes(){
  const weak={};
- for(let r of state.log)for(let id of r.ids){const q=index[id];if(!q)continue;const m=weak[q.tag]??={total:0,error:0};m.total++;if(r.a[id]!==q.answer)m.error++}
+ for(let r of state.log)for(let id of r.ids){const q=index[id];if(!q||!gradeEligible(q,r.a[id])||(q.key&&r.a[id]==null))continue;const m=weak[q.tag]??={total:0,error:0};m.total++;if(r.a[id]!==q.answer)m.error++}
  const sorted=Object.entries(weak).filter(([k,m])=>m.error).sort((a,b)=>b[1].error/b[1].total-a[1].error/a[1].total||b[1].error-a[1].error);
  return pTitle('复习本','按考点回顾错题，按合集巩固词汇。',bookTabs('notes'))+
- `<div class="split"><section>${hbar('薄弱考点')}${sorted.length?`<div class="box panel"><small>按历史错误率排序，未答计入错误。</small>${sorted.map(([k,m])=>`<div class="weak"><div class="grow"><div class="bar"><b>${safe(k)}</b><small>错 ${m.error} / ${m.total} 题　${pct(m.error,m.total)}</small></div><div class="testbar"><i style="width:${100*m.error/m.total}%"></i></div></div>${btn('weak:'+k,'针对练习','secondary small')}</div>`).join('')}</div>`:empty('target','目前没有薄弱考点','交卷后，出错的考点会按错误率排列。','nav:bank','去做题')}</section><aside>${hbar('我的合集')}${notebooks()}</aside></div>`
+ `<div class="split"><section>${hbar('薄弱考点')}${sorted.length?`<div class="box panel"><small>按历史错误率排序，历年套卷只统计已答的计分题。</small>${sorted.map(([k,m])=>`<div class="weak"><div class="grow"><div class="bar"><b>${safe(k)}</b><small>错 ${m.error} / ${m.total} 题　${pct(m.error,m.total)}</small></div><div class="testbar"><i style="width:${100*m.error/m.total}%"></i></div></div>${btn('weak:'+k,'针对练习','secondary small')}</div>`).join('')}</div>`:empty('target','目前没有薄弱考点','交卷后，出错的考点会按错误率排列。','nav:bank','去做题')}</section><aside>${hbar('我的合集')}${notebooks()}</aside></div>`
 }
 function getItems(k){return (k==='words'?state.words:Object.values(state.errors).filter(s=>index[s.id])).sort((a,b)=>b.t-a.t)}
 function selectedItems(k){return getItems(k).filter(e=>(!bookFilter||e.set===bookFilter)&&(mastered==='all'||e.known===(mastered==='done')))}
 function bookPage(k){
  const words=k==='words',items=getItems(k),list=selectedItems(k);
  const choices=uniq([...items.map(it=>it.set),...state.sets]);if(!choices.includes(bookFilter))bookFilter='';
- return pTitle(words?'生词本':'错题本',words?'查词时保存释义和原句，可用闪卡复习。':'自动收录错题和未答题，默认按考点归类。',bookTabs(k))+
+ return pTitle(words?'生词本':'错题本',words?'查词时保存释义和原句，可用闪卡复习。':'自动收录错题，默认按考点归类。历年套卷的未答题可在报告中补做。',bookTabs(k))+
  `<section class="box panel bar wrap"><div class="row wrap">${field('set',[['','全部合集'],...choices],bookFilter,'选择合集')}${field('status',[['todo','待复习'],['done','已掌握'],['all','全部状态']],mastered,'掌握情况')}${btn('newSet',ic('plus',16)+'新建合集','link')}</div>${btn('review',words?'闪卡复习 · '+list.length:'重练本组 · '+list.length,'primary small',list.length?'':'disabled')}</section>
  <div class="section">${list.length?list.map(e=>`<article class="box panel record"><div class="bar wrap">${btn('editSet:'+e.id,ic('folder',16)+safe(e.set)+ic('down',14),'link')}<div class="row">${!words?`<small>累计错 ${e.count} 次</small>`:''}${btn('known:'+e.id,ic(e.known?'loop':'check',16)+(e.known?'移回待复习':'标为掌握'),'secondary small')}${iconBtn('delete:'+e.id,'trash','删除记录')}</div></div>
  ${words?`<div class="row"><h2>${safe(e.word)}</h2>${iconBtn('read:'+e.id,'speaker','朗读单词')}</div><p class="meaning">${safe(e.trans)}</p><div class="quote">${safe(e.en)}<p>${safe(e.zh)}</p></div>`:`${questionHeader(index[e.id])}${stem(index[e.id])}<details><summary>查看答案与解析</summary>${explain(index[e.id],e.a)}</details>${btn('single:'+e.id,'重做这道题','link')}`}</article>`).join(''):empty(words?'word':'error',items.length?'当前筛选下没有内容':words?'还没有生词':'还没有错题',words?'在听力字幕中点选或划选词汇，即可收录。':'交卷后，错题会按考点归档。',words?'nav:listen':'nav:bank',words?'去精听':'去练习')}</div>`
@@ -405,7 +435,8 @@ function validateData(v){
  for(const r of [...s.log,...s.reviews])if(!Number.isFinite(r.score)||!Number.isFinite(r.t))throw Error();
  if(!Object.values(s.visits).every(Number.isFinite)||!Object.values(s.drafts).every(t=>typeof t==='string'))throw Error();
  for(const w of [...s.log,...s.work?[s.work]:[]]){
-  if(!Number.isInteger(w.i)||w.ids.some(id=>typeof id!=='string')||!w.ids.every(id=>w.a[id]==null||(Number.isInteger(w.a[id])&&w.a[id]>=0&&w.a[id]<4)))throw Error();
+  if(!Number.isInteger(w.i)||w.ids.some(id=>typeof id!=='string')||!w.ids.every(id=>w.a[id]==null||(index[id].opts.length?(Number.isInteger(w.a[id])&&w.a[id]>=0&&w.a[id]<index[id].opts.length):(typeof w.a[id]==='string'&&w.a[id].length<=12000))))throw Error();
+  if(s.log.includes(w)&&w.max!=null&&w.max!==w.ids.filter(id=>gradeEligible(index[id],w.a[id])).length)throw Error();
   if(s.log.includes(w)&&(!Number.isInteger(w.done)||w.done<0||w.done>w.ids.length))throw Error();
  }
  for(const a of Object.values(s.errors))if(!Number.isFinite(a.count))throw Error();
@@ -431,7 +462,7 @@ function run(action){
  case 'nav':return navigate(x);
  case 'close':return modal.close();
  case 'group':return dialog('选择竞赛组别',`<p>切换后会保留所有组别的练习记录。</p>${Object.entries(groupNames).map(([key,t])=>btn('choose:'+key,`<b>${key} 类</b><span class="grow">${t}</span>${key===state.group?ic('check',18):''}`,'bookrow '+(key===state.group?'accent':''))).join('')}<p class="micro muted">具体参赛资格请以 ${external(official,'大英赛官网')} 和所在学校通知为准。</p>`);
- case 'choose':state.group=x;save();filters={year:'',type:'',tag:'',source:''};modal.close();if(['test','result'].includes(page))nav('bank');else render(false);return;
+ case 'choose':state.group=x;save();filters={year:'',type:'',tag:'',source:''};modal.close();if(['test','result','papers'].includes(page))nav('bank');else render(false);return;
  case 'goal':dialog('每日答题目标',`<form id="goalForm"><label class="formlabel">每天完成几道题<input id="newGoal" value="${state.goal}" min="1" max="200" type="number" required></label><button class="primary full">保存目标</button></form>`);$('#goalForm').onsubmit=e=>{e.preventDefault();state.goal=+$('#newGoal').value;save();modal.close();render(false);toast('目标已更新')};return;
  case 'profile':return profile();
  case 'data':return dataDialog();
@@ -441,7 +472,20 @@ function run(action){
  case 'install':return installDialog();
  case 'nativeInstall':if(installEvent){installEvent.prompt();installEvent=null;modal.close()}return;
  case 'copy':{const url=location.href.split('#')[0].split('?')[0];return navigator.clipboard?.writeText(url).then(()=>toast('已复制应用网址')).catch(()=>dialog('应用网址',`<p>${safe(url)}</p>`))??dialog('应用网址',`<p>${safe(url)}</p>`)}
- case 'sourceInfo':return dialog('题目与来源',`<p>题库含 ${BANK.filter(q=>q.source==='真题节选').length} 道短题原文节选、${BANK.filter(q=>q.source==='真题改编').length} 道按历年考点编写的练习，以及 ${BANK.filter(q=>!q.year).length} 道原创专项题。另有 ${originals.length} 个对照原卷题号的答题位，与上述练习的考点有重叠。组别决定历年题目，专项题四类通用。</p><p>原题保留题干和选项，统一了空格与标点。改编题用新语境检验相关考点，答案及解析针对本站题目。可在每道历年题旁查阅原卷。</p><p>每题 1 分，未答计错。成绩仅反映本组练习。听力来自原创脚本与合成语音。写译小模型按示例评分特征估算，未使用官方阅卷数据。</p><div class="row wrap">${external(refBase,'南京大学站点原卷')}${external('https://mtistudy.com/neccs/','MTIStudy')}${external(materials,'大英赛官网资料')}</div>`);
+ case 'sourceInfo':return dialog('题目与来源',`<p>${btn('nav:papers','2015–2020 年 C 类历年真题','link')} 共 12 套，可直接在站内读题作答。填空、简答、改错、写译等题型自评，另有评分说明。</p><p>其他题库含 ${BANK.filter(q=>q.source==='真题节选').length} 道短题原文节选、${BANK.filter(q=>q.source==='真题改编').length} 道按历年考点编写的练习，以及 ${BANK.filter(q=>!q.year).length} 道原创专项题。另有 ${originals.length} 个对照原卷题号的答题位，与上述练习的考点有重叠。组别决定历年题目，专项题四类通用。</p><p>原题保留题干和选项，统一了空格与标点。改编题用新语境检验相关考点，答案及解析针对本站题目。可在每道历年题旁查阅原卷。</p><p>其他题库每题 1 分，未答计错。成绩仅反映本组练习。听力来自原创脚本与合成语音。写译小模型按示例评分特征估算，未使用官方阅卷数据。</p><div class="row wrap">${external(refBase,'南京大学站点原卷')}${external('https://mtistudy.com/neccs/','MTIStudy')}${external(materials,'大英赛官网资料')}</div>`);
+ case 'examPreview':return previewExam(x);
+ case 'examPart':{
+   const p=cPapers.find(p=>p.key===x);
+   return startTest(p.questions.filter(q=>q.part===+y),p.title+' · '+examTypes[+y]);
+ }
+ case 'examStart':return startExam(x,y);
+ case 'examReset':examFilter=examDefault();return render(false);
+ case 'examInfo':return aboutExams();
+ case 'examFile':return $('#examFile').click();
+ case 'examZoom':{
+   const el=$('#examScan'),top=el.scrollTop/Math.max(1,el.scrollHeight);
+   applyZoom(!el.classList.contains('zoom'));el.scrollTop=top*el.scrollHeight;return;
+ }
  case 'quick':return quick();
  case 'paper':return startTest((page==='home'?groupBank():subset()).filter(q=>q.code===x),(page==='bank'&&bankView==='original'?'原卷对照 · ':'')+papers[x].title);
  case 'confirmStart':return pending?.();
@@ -449,17 +493,17 @@ function run(action){
  case 'resetFilter':case 'exact':filters={year:'',type:'',tag:'',source:k==='exact'?'真题节选':''};return render(false);
  case 'alltest':return startTest(subset(),`${bankView==='original'?'原卷对照 · ':''}${state.group} 类 · ${filters.tag||filters.type||filters.source||'综合练习'}`);
  case 'mode':mode=x;return render();
- case 'select':{const id=w.ids[+x];if(w.a[id]===+y)delete w.a[id];else w.a[id]=+y;save();
+ case 'select':{const id=w.ids[+x];if(!Number.isInteger(+y)||+y<0||+y>=index[id].opts.length)return;if(w.a[id]===+y)delete w.a[id];else w.a[id]=+y;save();
  const currentAudio=$('.testaudio'),pos=currentAudio?.currentTime,active=currentAudio&&!currentAudio.paused;
  if(currentAudio)currentAudio.pause();render(false);if(pos&&$('.testaudio')){$('.testaudio').currentTime=pos;if(active)$('.testaudio').play().catch(()=>{})}return}
  case 'flag':if(w.flag.includes(q.id))w.flag=w.flag.filter(id=>id!==q.id);else w.flag.push(q.id);save();return render(false);
  case 'goto':case 'move':w.i=Math.min(w.ids.length-1,Math.max(0,k==='goto'?+x:w.i+(+x)));mode='one';save();return render();
- case 'submit':{let missing=w.ids.length-Object.keys(w.a).length;if(!missing)return finish();return dialog('还有 '+missing+' 题未作答',`<p>交卷后，未答题将按错误计入本次成绩，并收入错题本。</p><div class="row wrap">${btn('goMissing','继续答题','secondary')}${btn('finish','确认交卷','primary')}</div>`)}
+ case 'submit':{let missing=w.ids.length-Object.keys(w.a).length;if(!missing)return finish();return dialog('还有 '+missing+' 题未作答',`<p>${w.ids.some(id=>index[id].key)?'笔试客观题未答计零。自评题和跳过的听力不计分，套卷未答题可在报告中补做。':'交卷后，未答题将按错误计入本次成绩，并收入错题本。'}</p><div class="row wrap">${btn('goMissing','继续答题','secondary')}${btn('finish','确认交卷','primary')}</div>`)}
  case 'goMissing':modal.close();w.i=w.ids.findIndex(id=>w.a[id]==null);mode='one';return render();
  case 'finish':return finish();
  case 'result':resultID=+x;filterWrong=false;return nav('result');
  case 'onlyWrong':filterWrong=!filterWrong;return render(false);
- case 'retry':{const r=state.log.find(l=>l.t===resultID)||state.log[0];return startTest(r.ids.map(id=>index[id]).filter(i=>x==='all'||r.a[i.id]!==i.answer),x==='all'?r.title:'错题重练')}
+ case 'retry':{const r=state.log.find(l=>l.t===resultID)||state.log[0];return startTest(r.ids.map(id=>index[id]).filter(i=>x==='all'||(x==='miss'?r.a[i.id]==null:countsError(i,r.a[i.id]))),x==='all'?r.title:x==='miss'?'补做未答':'错题重练')}
  case 'track':stopAudio();track=+x;return nav('listen');
  case 'play':one=false;if(playing.paused){if(playing.ended)playing.currentTime=0;resumeAudio()}else playing.pause();return;
  case 'jump':return seekLine(lineIndex+(+x));
@@ -471,7 +515,7 @@ function run(action){
  case 'speak':return say(wordInfo.word);
  case 'collect':return collectWord();
  case 'read':return say(state.words.find(w=>w.id===x).word);
- case 'weak':return startTest([...BANK,...originals.filter(q=>state.errors[q.id]&&!state.errors[q.id].known)].filter(q=>q.tag===x&&(q.group===state.group||q.group==='通用'||state.errors[q.id])),x+' · 针对练习');
+ case 'weak':return startTest([...BANK,...cQuestions.filter(q=>!q.self&&(q.part===1||state.errors[q.id])),...originals.filter(q=>state.errors[q.id]&&!state.errors[q.id].known)].filter(q=>q.tag===x&&(q.group===state.group||q.group==='通用'||state.errors[q.id])),x+' · 针对练习');
  case 'editSet':return setDialog(x);
  case 'newSet':return setDialog('');
  case 'known':{const i=getItems(page).find(o=>o.id===x);i.known=!i.known;save();render(false);toast(i.known?'已标为掌握':'已移回待复习');return}
@@ -494,6 +538,16 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
  const k=e.target.dataset.f,v=e.target.value;
+ if(k==='previewPart')return previewExam(previewKey,+v);
+ if(e.target.id==='examFile')return setExamFile(e.target.files?.[0]);
+ if(k?.startsWith('exam-')){
+   const field=k.slice(5);
+   if(Object.hasOwn(examFilter,field)){
+     examFilter[field]=v;
+     if(field!=='tag')examFilter.tag='';
+     return render(false);
+   }
+ }
  if(Object.hasOwn(filters,k)){filters[k]=v;if(k==='type'||k==='year')filters.tag='';return render(false)}
  if(k==='rate'){rate=+v;if(playing)playing.playbackRate=rate}
  if(k==='set'||k==='status'){if(k==='set')bookFilter=v;else mastered=v;render(false)}
@@ -501,22 +555,27 @@ document.addEventListener('change',e=>{
  if(e.target.id==='auto'){state.auto=e.target.checked;save()}
 });
 document.addEventListener('input',e=>{
+ if(e.target.id==='examText')return recordExamText(e.target.value);
  if(e.target.id==='answer'){const v=e.target.value,p=prompts[promptID];state.drafts[promptID]=v;save();$('#wordCount').textContent=countAnswer(p,v)+(p.type==='en'?' 字':' 词')+' · '+(canSave?'草稿已保存':'未保存')}
 });
 document.addEventListener('keydown',e=>{
  if(modal.open||e.target.closest('input,select,textarea,button')||e.ctrlKey||e.metaKey||e.altKey)return;
  const w=state.work;
  if(here()==='test'&&w&&mode==='one'){
- if(/^[a-d]$/i.test(e.key))run(`select:${w.i}:${options.indexOf(e.key.toUpperCase())}`);
+ const item=index[w.ids[w.i]],letters=item.key?item.opts.join(''):options.slice(0,item.opts.length);
+ if(e.key.length===1&&letters.includes(e.key.toUpperCase()))run(`select:${w.i}:${letters.indexOf(e.key.toUpperCase())}`);
  if(e.key==='ArrowRight'||e.key==='ArrowLeft')run(e.key==='ArrowLeft'?'move:-1':'move:1')
  }
  if(here()==='listen'&&e.code==='Space'){e.preventDefault();run('play')}
 });
 function render(top=true){
  if(modal.open)modal.close();const p=here();if(p!=='test')updateTiming();stopAudio();
- const routes={home,bank,test,result:results,listen,notes,history:historyPage,words:()=>bookPage('words'),errors:()=>bookPage('errors'),cards:flashcards,ai,report};
+ if(!modal.open&&modal.querySelector?.('.c-preview'))modal.innerHTML='';
+ const prev=p==='test'?scanState():null;
+ const routes={home,bank,papers:paperBank,test,result:results,listen,notes,history:historyPage,words:()=>bookPage('words'),errors:()=>bookPage('errors'),cards:flashcards,ai,report};
  header(p);
  app.innerHTML=(Object.hasOwn(routes,p)?routes[p]:home)();document.body.dataset.page=p;
+ setupExamView();restoreScan(prev);
  if(p==='listen')setupAudio();if(p==='install')installDialog();
  if(top)window.scrollTo(0,0)
 }

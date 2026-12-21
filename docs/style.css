@@ -73,3 +73,81 @@ footer{justify-content:center;gap:9px;font-size:.78rem}.ptitle{align-items:flex-
 @media(max-width:690px){.fullTitle{display:none}.briefTitle{display:inline}.bankmode .seg{width:100%}.bankmode .seg button{flex:1}.filters:has(>.select:nth-child(3):nth-last-child(2)) .select:nth-child(3){grid-column:1/-1}.filters+.bar>.row>button:only-child{grid-column:1/-1}.paper h3{display:flex;gap:5px}.paper .chip{margin:0}.paper p{line-height:1.65}.origbox{padding:16px}.origopts{gap:8px}}
 @media(max-width:378px){.paper h3{font-size:.86rem}.paper .chip{font-size:.75rem}.paper{gap:6px}.paper .small{font-size:.775rem;padding:8px}.panel .filters+.bar{margin-top:-36px}}
 
+
+/* C 类历年套卷 */
+.c-entry {display:flex;gap:15px;align-items:center;padding:19px var(--pad);margin:0 0 17px;
+ background:linear-gradient(110deg,#fff,#f1f7ff);border:1px solid #dfecff}
+.c-entry strong {display:block;font-size:1.1rem;color:var(--ink)}
+.c-entry small {display:block;margin-top:3px}
+.c-entry .row,.c-readbar .link {font-size:.9rem;color:var(--deep);font-weight:550}
+.c-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.c-card {min-width:0}
+.c-card h2 {display:flex;gap:12px;align-items:center;font-weight:650}
+.c-card .testbar {margin:14px 0;height:5px}
+.c-card p {color:var(--muted);margin-bottom:18px;font-size:.91rem}
+.c-info {padding-top:14px;margin-top:16px;border-top:1px solid var(--line);font-size:.89rem;line-height:1.78;color:var(--muted)}
+.c-info .link {font-size:inherit;margin-left:3px}
+.c-toolbar .filters {gap:10px}
+.c-opts {display:flex;gap:9px;flex-wrap:wrap}
+.c-opts .option {flex:1 0 44px;min-height:44px;justify-content:center;font-weight:600;padding:10px 8px}
+.c-opts .option.chosen {color:white;background:var(--blue);border-color:var(--blue)}
+.c-scroll {display:block;overflow:auto;border:1px solid #e2e7f0;background:#fff;border-radius:12px;
+ max-height:clamp(300px,53vh,680px);max-width:100%;position:relative;scrollbar-width:thin;outline-offset:3px}
+.sheet-crop {position:relative;overflow:hidden;isolation:isolate;width:100%;margin:auto}
+.sheet-crop img {position:absolute;left:0;width:100%;height:auto;max-width:none;display:block;pointer-events:none}
+.c-scroll.zoom .sheet-crop {width:max(170%,840px)}
+.c-readbar,.c-focus {margin:17px 0 11px;font-size:.95rem}
+.c-audio {border-radius:12px;margin-top:14px;background:#f5f8fe;padding:12px 15px}
+.c-audio .link {font-size:.85rem}
+.c-audio audio {display:block;width:100%;height:42px;margin-top:8px}
+textarea.c-text {min-height:75px;line-height:1.6;margin-bottom:5px;padding:14px;font-size:1rem}
+textarea.c-text.long {min-height:175px}
+.c-length {margin:5px 0 20px}
+.c-source {margin:12px 0}
+.c-source>summary {font-size:.92rem;cursor:pointer;color:var(--deep);padding:5px 0}
+.c-response {white-space:pre-wrap;overflow-wrap:anywhere;font-weight:400}
+.choices {flex-wrap:wrap}
+@media(max-width:790px){
+ .c-grid {grid-template-columns:1fr;gap:14px}
+ .c-card .bar {flex-direction:row}
+ .c-card .testbar {margin:12px 0}
+ .c-card p,.c-card .small {font-size:.86rem}
+ .c-entry {padding:15px;gap:10px}
+ .c-entry small {font-size:.79rem}
+ .c-entry>.row {font-size:0;gap:0}
+ .c-readbar .link {font-size:.84rem}
+ .c-opts {gap:6px}
+ .c-opts .option {flex-basis:34px;border-radius:10px}
+ .c-scroll {max-height:50svh}
+ .quiz .nums {max-height:32svh}
+ .c-source .sheet-crop {min-width:530px}
+ .answer-row .choices .num {width:34px;height:36px}
+ .answer-row .choices {gap:5px}
+ .c-audio .bar {gap:6px}
+}
+@media(max-width:410px){
+ .c-card .small {padding:9px 12px}
+ .c-readbar>.row {gap:9px}
+ .c-readbar {font-size:.9rem}
+ .c-toolbar .filters .select {min-width:0}
+ .c-toolbar .filters select {width:100%}
+}
+
+
+.panel.c-toolbar .filters+.bar {margin-top:0}
+.c-card .c-check {margin:2px 0 18px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.c-card .c-check p {margin:0}
+.c-check .link {padding:1px 0;font-size:.89rem}
+dialog:has(.c-preview) {width:min(890px,calc(100vw - 24px))}
+.c-preview .c-scroll {max-height:54dvh;margin:15px 0}
+.c-preview .bar {gap:8px}
+.c-preview .select select {padding-right:30px}
+@media(max-width:500px){
+ .c-card .c-check {gap:5px}
+ .c-card .c-check p {font-size:.805rem;letter-spacing:0}
+ .c-check .link {font-size:.83rem}
+ .c-preview .select select {padding-left:8px;padding-right:25px}
+ .c-preview .bar, .c-preview .bar .link {font-size:.87rem}
+ .c-preview small {display:none}
+}
+
