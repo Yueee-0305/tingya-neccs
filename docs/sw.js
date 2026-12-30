@@ -1,14 +1,30 @@
 const prefix='tingya-neccs:'+self.registration.scope+':';
-const cacheName=prefix+'v2';
-const assets=['./','./index.html','./style.css?rev=2','./app.js?rev=2','./c-data.js','./c-papers.js','./bank.js','./audio.js','./mentor.js','./manifest.webmanifest',...['mark.svg','180.png','192.png','512.png','campus.webp','tools.webp','listen0.mp3','listen1.mp3','listen2.mp3','listen3.mp3'].map(x=>'./assets/'+x)];
+const cacheName=prefix+'v3';
+const assets=['./','./index.html','./style.css?rev=3','./app.js?rev=3','./c-data.js','./c-papers.js?rev=3','./marking.js?rev=3','./bank.js','./audio.js','./mentor.js','./manifest.webmanifest',...['mark.svg','180.png','192.png','512.png','campus.webp','tools.webp','listen0.mp3','listen1.mp3','listen2.mp3','listen3.mp3'].map(x=>'./assets/'+x)];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(assets.map(a=>new Request(a,{cache:'reload',credentials:'same-origin'})))).then(()=>self.skipWaiting())));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(list=>Promise.all(list.filter(k=>k.startsWith(prefix)&&k!==cacheName).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+const paperPath=/^papers\/(?:1[5-9]|20)[pf]-[0-7]\.webp$/;
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+ const keys=await caches.keys();
+ // All paper images are unchanged from v2. Keep the ones the learner opened offline.
+ if(keys.includes(prefix+'v2')){
+   try{
+     const old=await caches.open(prefix+'v2'),current=await caches.open(cacheName);
+     for(const req of await old.keys()){
+       if(!req.url.startsWith(self.registration.scope)||!paperPath.test(req.url.slice(self.registration.scope.length)))continue;
+       const response=await old.match(req);
+       if(response)await current.put(req,response);
+     }
+   }catch{} // Storage limits must not block the app update.
+ }
+ await Promise.all(keys.filter(k=>k.startsWith(prefix)&&k!==cacheName).map(k=>caches.delete(k)));
+ await self.clients.claim();
+})()));
 self.addEventListener('fetch',e=>{
  const req=e.request,url=new URL(req.url);
  if(req.method!=='GET'||url.origin!==location.origin)return;
  // Cache only paper parts opened in this installation, never foreign assets.
  const rel=req.url.startsWith(self.registration.scope)?req.url.slice(self.registration.scope.length):'';
- if(/^papers\/(?:1[5-9]|20)[pf]-[0-7]\.webp$/.test(rel)){
+ if(paperPath.test(rel)){
    e.respondWith((async()=>{
      const cache=await caches.open(cacheName), hit=await cache.match(req.url);
      if(hit)return hit;

@@ -83,7 +83,7 @@ function paperBank(){
       ${btn('examReset','重置','link')}</div>
       <div class="bar wrap"><span class="muted">已选 <b>${sets.length}</b> 套 · <b>${rows.length}</b> 题</span>
       ${btn('examStart:all','练习筛选结果','primary small',rows.length?'':'disabled')}</div>
-      <div class="c-info">选择、判断及七选五每题 1 分。填空、简答与写译等题型交卷后自评。听力未内置录音，未作答的听力题不计分。${btn('examInfo','题源与评分说明','link')}</div>
+      <div class="c-info">按原卷分值计分。交卷后可自评、记录错因并加入错题本。未答听力不计分。${btn('examInfo','题源与评分说明','link')}　${btn('nav:history','去练习记录补评','link')}</div>
     </section>
     ${state.work?`<div class="bar notice"><span>未完成 · ${safe(state.work.title)}</span>${btn('nav:test','继续作答','link')}</div>`:''}
     <section class="section c-grid">${sets.map(([p,qs])=>{
@@ -115,8 +115,11 @@ function startExam(key,range){
 function aboutExams(){
   dialog('题源与评分说明',`<p>题面按 2015–2020 年 C 类初赛、决赛原卷编排，保留原图、表格和题号。2015–2019 年各 98 题，2020 年各 93 题。旧卷写作 I 和 II 按顺序编号。</p>
   <p>参考答案来自${external(refBase,'南京大学站点公开资料')}，每卷可在交卷后查阅相应解析。2015–2018 年请在合订文件内核对初赛或决赛标题。词汇与语法题另附本站编写的中文解析。</p>
-  <p>自动评分只统计有参考答案的选择、判断与七选五。笔试客观题未答计零。跳过的听力、2020 年决赛听力和自评题不计分。错题本只收录已作答且判错的历年真题。</p>
-  <p>每道计分题按 1 分计算，仅用于练习。自评题可保留作答，交卷后对照参考内容复盘。听力可载入本机音频，文件留在设备内。</p>`);
+  <p>整张卷面 150 分。选择、判断与七选五按参考答案自动评分。未答笔试客观题计零，跳过的听力和待自评题不计入已评分分值。</p>
+  <p>交卷后在「练习报告」点「开始自评」。本题满分按原卷各部分分值折算，分项标准和半分档位为听芽练习建议。也可以直接按自己的评分细则输入得分。</p>
+  <p>失分默认加入错题本，可取消或自行选择合集。判分前也能先收录。已评题可在练习记录里修正。得分率按已得分除以已评分值计算，正确率按获得满分的题数计算。</p>
+  <p>本机音频仅供当前页面播放。2020 年决赛听力没有内置参考答案，请对照自己的资料给分。</p><a class="link" href="./?trial=marking#result" target="_blank" rel="noopener noreferrer">用示例作答试评，不保存到练习记录 ↗</a>`);
+
 }
 
 const gradeEligible=(q,a)=>!q.self&&!(q.key&&q.part===0&&a==null);
@@ -143,7 +146,7 @@ function examImage(q,interactive=false){
       ${external(q.url,'查看原卷') }${btn('examZoom','放大题面','link','aria-pressed="false"')}</div></div>
     <div class="c-scroll" id="examScan" data-crop="${q.key}-${q.block}" tabindex="0" aria-label="原题材料，可滚动查看">${img}</div>
     ${note?`<p class="c-info">${note}</p>`:''}
-    <div class="bar c-focus"><b>作答第 ${q.n} 题</b><small>${q.self?'自评 · 不计分':q.part===0?'听力未答不计分':'客观题 · 1 分'}</small></div>`;
+    <div class="bar c-focus"><b>作答第 ${q.n} 题</b><small>${(q.self?'交卷后自评':q.part===0?'听力未答不计分':'客观题')+' · '+questionPoints(q)+' 分'}</small></div>`;
 }
 function examAnswer(q,a,i){
   if(q.opts.length){
@@ -154,7 +157,7 @@ function examAnswer(q,a,i){
   const long=q.part===7||q.part===4;
   const placeholder=q.part===5?'写下修改建议，正确的行填 √':long?'在这里输入'+q.tag+'的答案':'请输入这一题的答案';
   return `<textarea id="examText" class="c-text ${long?'long':''}" rows="${long?7:2}" maxlength="12000" aria-label="第 ${q.n} 题答案" placeholder="${placeholder}" autocomplete="off" spellcheck="false">${safe(a)}</textarea>
-    <div class="bar c-length"><small id="examLen">${examLength(q,a||'')}</small><small id="examSave">${canSave?'自动保存在本机':'本机存储不可用'}</small></div>`;
+    <div class="bar c-length"><small id="examLen">${examLength(q,a||'')}</small><small id="examSave">${trialMode?'体验模式 · 不保存':canSave?'自动保存在本机':'本机存储不可用'}</small></div>`;
 }
 function examLength(q,t){
   if(q.part===4&&q.tag==='英译汉')return t.replace(/\s/g,'').length+' 字';
@@ -167,7 +170,7 @@ function recordExamText(value){
   save();
   const count=Object.keys(w.a).length;
   $('#examLen').textContent=examLength(q,value);
-  $('#examSave').textContent=canSave?'已保存在本机':'未保存';
+  $('#examSave').textContent=trialMode?'体验模式 · 不保存':canSave?'已保存在本机':'未保存';
   $('#workCount').textContent=count;
   $('#workProgress').style.width=100*count/w.ids.length+'%';
   $('.nums .now')?.classList.toggle('active',!!value.trim());
@@ -176,9 +179,9 @@ function recordExamText(value){
 function examFeedback(q,a){
   const choice=q.opts.length, personal=a==null?'未作答':choice?q.opts[a]:a;
   const unkeyed=q.key==='20f'&&q.part===0;
-  const hint=unkeyed?'本卷暂无可核验的听力答案，保留你的作答供日后核对。':
+  const hint=unkeyed?'本卷暂无可核验的听力答案。可根据手头资料补评，也可先加入错题本。':
     q.why||(q.part===5?'对照原文检查每行的增、删、改，√ 表示该行无误。':
-    !q.ref?'可打开本卷参考资料，按题号对照答案或范文。':q.self?'请结合原文和字数要求自行核对，同义表达也可能成立。':'');
+    !q.ref?'可打开本卷参考资料，按题号对照答案或范文。':q.self?'请对照原题要求核对作答。':'');
   return `<div class="explain ${q.self||a==null?'':q.answer===a?'yes':'no'}">
     <p class="c-response">你的答案　${safe(personal)}</p>
     ${q.ref?`<p><b>参考答案　${safe(q.ref)}</b></p>`:''}

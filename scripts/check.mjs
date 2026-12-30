@@ -61,6 +61,20 @@ for(const file of cached) {
   assert.ok(file.startsWith(scope));
   assert.ok(statSync('docs/'+file.slice(scope.length).split('?')[0]).isFile()||file===scope,file);
 }
+const legacyCache='tingya-neccs:'+scope+':v2',copied=[],removed=[];
+const openCache=box.caches.open;
+box.caches.keys=async()=>[legacyCache,'other-site-cache','tingya-neccs:'+scope+':v3'];
+box.caches.open=async name=>({
+  ...await openCache(name),
+  keys:async()=>['papers/20p-7.webp','app.js?rev=2','../another-site/papers/15f-3.webp'].map(path=>new Request(new URL(path,scope))),
+  put:async req=>copied.push(req.url)
+});
+box.caches.delete=async key=>removed.push(key);
+let activating;
+handlers.activate({waitUntil:p=>activating=p});
+await activating;
+assert.deepEqual(copied,[scope+'papers/20p-7.webp']);
+assert.deepEqual(removed,[legacyCache]);
 const fetchTest=async(range,url='assets/listen1.mp3')=>{
  let r;
  handlers.fetch({request:new Request(new URL(url,scope),{headers:{Range:range}}),respondWith:p=>r=p});
@@ -76,13 +90,13 @@ console.log('Tested manifest, public subpath, offline cache and MP3 range reques
 
 
 // Exercise the actual app in an isolated session. No user records or network required.
-const stubs={},stored=new Map(),handlersUI={};
-const stub=sel=>stubs[sel]??={style:{},dataset:{},classList:{toggle(){},add(){},remove(){}},
+const stubs={},groups={},stored=new Map(),handlersUI={};
+const stub=sel=>stubs[sel]??={style:{},dataset:{},focus(){},value:'',classList:{toggle(){},add(){},remove(){}},
   addEventListener(){},showModal(){this.open=true},close(){this.open=false}};
 const location={_page:'#papers',get hash(){return this._page},set hash(v){this._page='#'+v}};
 const sandbox={
  document:{body:stub('body'),querySelector:s=>['#examScan','.testaudio'].includes(s)?null:stub(s),
-   addEventListener:(k,f)=>{handlersUI[k]=f},querySelectorAll:()=>[]},
+   addEventListener:(k,f)=>{handlersUI[k]=f},querySelectorAll:sel=>groups[sel]||[]},
  window:{addEventListener(){},scrollTo(){}},location,navigator:{},
  localStorage:{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v)},
  setInterval(){},setTimeout(){},clearTimeout(){},console
@@ -90,7 +104,9 @@ const sandbox={
 const source=[...read('index.html').matchAll(/<script defer src="(.*?)"/g)].map(m=>read(m[1].split('?')[0])).join('\n');
 const session=()=>runInNewContext(source+`\n;({cPapers,cQuestions,examCuts,index,examFilter,autoPaper,paperBank,bank,
   examImage,examHeader,examAnswer,examFeedback,validateData,examTypes,run,render,groupBank,
-  here,stat,notes,historyPage,startTest,getState:()=>state})`,{...sandbox});
+  here,stat,notes,historyPage,startTest,getState:()=>state,questionPoints,markGuide,reportTotals,isLoss,
+  applyMark,syncSelfError,removeSelfError,matchingAnswers,confirmMatches,markInput,commitMark,validateMarks,
+  selectedReport,selectedItems,results,save,bookPage})`,{...sandbox});
 let core=session();
 const {cPapers,cQuestions,examCuts,index,autoPaper}=core;
 assert.equal(cPapers.length,12);
@@ -164,7 +180,7 @@ const okBackup=()=>core.validateData(JSON.parse(JSON.stringify({app:'tingya-necc
 okBackup();
 act('examStart:15p');act('goto:60');act('select:60:6');act('select:55:1');
 okBackup();act('finish');
-assert.equal(s.log[0].max,25);
+assert.equal(s.log[0].max,30);
 assert.equal(s.log[0].score,1);
 assert.ok(!s.errors['C2015chu-1']);
 assert.equal(s.errors['C2015chu-61'].a,6);
@@ -172,7 +188,7 @@ assert.ok(core.notes().includes('七选五'));
 chooseField('type','写作');act('examStart:20p');act('finish');
 assert.equal(s.log[0].max,0);
 assert.ok(core.historyPage().includes('自评'));
-assert.equal(core.stat().possible,56);
+assert.equal(core.stat().possible,61);
 act('choose:C');assert.ok(core.bank().includes('C 类历年真题'));
 assert.ok(core.groupBank().filter(q=>q.key).length===180);
 core.startTest([BANK[0],BANK[1]],'旧版题库');act('select:0:'+BANK[0].answer);act('finish');
@@ -182,3 +198,168 @@ assert.ok(s.errors[BANK[1].id]);
 okBackup();
 console.log('Verified 12 C papers, 96 image segments and 1166 prompts, including 470 scored choices. Tested filters, persistence, marking, review and backups.');
 
+
+// Marking tests use real question IDs and exercise score changes, archive membership,
+// mixed auto/self sessions, backups, and earlier records kept in the same browser.
+const makeMark=(points,archive=true,extra={})=>({points,archive,at:Date.now(),note:'',reason:'',...extra});
+const caps=[30,15,10,35,15,10,5,30];
+for(const p of cPapers){
+ const target=p.year===2020?[30,15,10,30,15,10,10,30]:caps;
+ const r={a:{},marks:{},ids:[],scheme:'paper'};
+ const parts=Array(8).fill(0);
+ for(const q of p.questions){
+  const cap=core.questionPoints(q);
+  parts[q.part]+=cap;r.ids.push(q.id);
+  r.a[q.id]=q.self?(q.opts.length?0:'answer'):q.answer;
+  if(!q.self)continue;
+  const ref=core.markGuide(q);
+  assert.ok(ref.tip&&ref.tip.length>10,q.id);
+  if(ref.parts)assert.equal(ref.parts.reduce((n,p)=>n+p[1],0),cap,q.id);
+  if(q.part===7)assert.ok(ref.length&&ref.task);
+  r.marks[q.id]=makeMark(cap,false);
+ }
+ assert.deepEqual(parts,target);
+ const totals=core.reportTotals(r);
+ assert.equal(totals.score,150);assert.equal(totals.max,150);
+ assert.equal(totals.correct,p.count);assert.equal(totals.pending,0);
+ core.validateMarks({...r,score:150,max:150});
+}
+const question=(k,n)=>cPapers.find(p=>p.key===k).questions[n-1];
+const writing=question('20p',93),fill=question('20p',46),reading=question('20p',61),objective=question('15p',61);
+const openAttempt=(qs,answers)=>{
+ core.startTest(qs,'练习');
+ const work=s.work;
+ qs.forEach((q,i)=>{if(answers[i]!=null)work.a[q.id]=answers[i]});
+ act('finish');
+ return s.log[0];
+};
+let r=openAttempt([objective,writing,fill,reading],[objective.answer,'My essay',fill.ref,'Short answer']);
+assert.equal(r.score,2);assert.equal(r.max,2);assert.equal(core.reportTotals(r).pending,3);
+assert.ok(core.results().includes('开始自评'));
+const openEditor=(q,action='mark')=>{
+ core.run(action+':'+q.id);
+ const m=r.marks?.[q.id];
+ const modal=stub('#modal');
+ assert.ok(modal.open&&modal.innerHTML.includes('本题得分'));
+ stub('#markPoints').value=m?.points==null?'':String(m.points);
+ stub('#markArchive').checked=!!m?.archive||action==='collectMark';
+ stub('#markNote').value=m?.note||'';
+ stub('[data-f="markReason"]').value=m?.reason||'';
+ stub('[data-f="markSet"]').value=q.tag;
+ groups['[data-part]']=(core.markGuide(q).parts||[]).map(([_,max],i)=>({dataset:{part:i},value:'',max}));
+};
+openEditor(writing);
+assert.ok(stub('#modal').innerHTML.includes('至少 180 词'));
+const partInputs=groups['[data-part]'];
+[7,4.5,3,2].forEach((n,i)=>{partInputs[i].value=String(n);core.markInput(partInputs[i])});
+assert.equal(+stub('#markPoints').value,16.5);
+assert.equal(stub('#markArchive').checked,true);
+stub('#markNote').value='补充理由 <unsafe> & 例子';
+stub('[data-f="markReason"]').value='要点遗漏';
+const newSet=stub('[data-f="markSet"]');
+newSet.value='';newSet.dataset.f='markSet';
+core.markInput(newSet);
+assert.equal(stub('#markNewSet').hidden,false);
+core.run('saveNext');
+assert.ok(stub('#modal').open);
+assert.equal(r.score,2);
+stub('#markNewSet').value='  考前一周  ';
+core.run('saveNext');
+assert.ok(s.sets.includes('考前一周'));
+assert.ok(stub('#modal').innerHTML.includes('语境填词'));
+assert.equal(r.score,18.5);assert.equal(r.max,22);
+assert.equal(s.errors[writing.id].count,1);
+assert.equal(s.errors[writing.id].set,'考前一周');
+assert.equal(s.errors[writing.id].reason,'要点遗漏');
+assert.ok(core.results().includes('&lt;unsafe&gt;'));
+assert.ok(!core.bookPage('errors').includes('<unsafe>'));
+assert.ok(core.notes().includes('写作二'));
+assert.ok(core.historyPage().includes('18.5 / 22'));
+okBackup();
+core.run('close');
+openEditor(fill);
+for(const v of ['-1','1.5','0.4','bad']){
+ stub('#markPoints').value=v;
+ core.run('saveMark');assert.ok(stub('#modal').open);
+ assert.equal(r.score,18.5);
+}
+core.run('preset:0');core.run('saveMark');
+assert.equal(r.marks[fill.id].points,0);assert.equal(r.max,23);
+assert.ok(s.errors[fill.id]);
+openEditor(fill);core.run('preset:1');core.run('saveMark');
+assert.equal(r.score,19.5);assert.equal(r.max,23);assert.ok(!s.errors[fill.id]);
+openEditor(reading,'collectMark');core.run('saveMark');
+assert.equal(r.max,23);assert.equal(s.errors[reading.id].count,0);
+assert.equal(core.reportTotals(r).pending,1);assert.ok(!core.isLoss(r,reading));
+openEditor(reading);core.run('preset:1');core.run('saveMark');
+assert.equal(r.score,20.5);assert.equal(r.max,25);assert.equal(core.reportTotals(r).pending,0);
+assert.ok(core.isLoss(r,reading));assert.ok(core.results().includes('自评已完成'));
+const firstRun=r;
+core.applyMark(r,writing.id,makeMark(14.5,true,{reason:'理解偏差'}));
+assert.equal(s.errors[writing.id].count,1);
+assert.equal(s.errors[writing.id].set,'考前一周');
+assert.equal(r.score,18.5);
+assert.throws(()=>core.applyMark(r,writing.id,makeMark(20.5)));
+assert.throws(()=>core.applyMark(r,writing.id,makeMark(19,true,{parts:[8,6,4,2]})));
+assert.throws(()=>core.applyMark(r,objective.id,makeMark(1)));
+assert.throws(()=>core.applyMark(r,'bogus',makeMark(0)));
+core.save();
+act('nav:errors');
+// The notebook uses its own filters, independent of the paper bank.
+handlersUI.change({target:{dataset:{f:'mistakeReason'},value:'理解偏差'}});
+assert.equal(core.selectedItems('errors').length,1);
+assert.equal(core.selectedItems('errors')[0].id,writing.id);
+act('review');assert.equal(s.work.ids.join(),writing.id);
+s.work.a[writing.id]='Better answer';act('finish');r=s.log[0];
+core.applyMark(r,writing.id,makeMark(18));
+assert.equal(s.errors[writing.id].count,2);
+assert.equal(s.errors[writing.id].a,'Better answer');
+core.applyMark(r,writing.id,makeMark(20,false));
+assert.equal(s.errors[writing.id].count,1);
+assert.equal(s.errors[writing.id].a,'My essay');
+assert.equal(firstRun.score,18.5);
+core.applyMark(firstRun,writing.id,makeMark(20,false));
+assert.ok(!s.errors[writing.id]);
+core.applyMark(r,writing.id,makeMark(20,true));
+assert.equal(s.errors[writing.id].count,0);
+assert.ok(!core.isLoss(r,writing));
+core.removeSelfError(writing.id);assert.ok(!r.marks[writing.id].archive);
+assert.ok(!okBackup().errors[writing.id]);core.save();
+r=openAttempt([fill,question('20p',47),question('20p',48)],[fill.ref,question('20p',47).ref,'<script>']);
+const matches=core.matchingAnswers(r);
+assert.equal(matches.length,2);
+core.run('matchMarks');
+groups['[data-match]:checked']=matches.map(id=>({dataset:{match:id}}));
+core.confirmMatches(r.t);
+assert.equal(r.score,2);assert.equal(r.max,2);assert.equal(core.reportTotals(r).pending,1);
+act('result:'+firstRun.t);assert.equal(core.selectedReport().t,firstRun.t);
+core=session();s=core.getState();
+assert.equal(core.selectedReport().t,firstRun.t);
+assert.equal(s.errors[reading.id].points,1);
+assert.ok(stub('#app').innerHTML.includes('修改评分'));
+const copy=JSON.parse(JSON.stringify(okBackup()));
+const edited=copy.log.find(row=>row.t===firstRun.t);
+edited.marks[writing.id].points=-1;
+assert.throws(()=>core.validateData({app:'tingya-neccs',version:3,state:copy}));
+const legacy={...firstRun,scheme:undefined,marks:undefined,score:1,max:1};
+core.validateMarks(legacy);
+assert.equal(core.reportTotals(legacy).max,1);
+assert.equal(core.reportTotals(legacy).pending,3);
+core.applyMark(legacy,writing.id,makeMark(12,false));
+assert.equal(legacy.score,14);assert.equal(legacy.max,22);
+console.log('Checked all 12 × 150 points, 696 marking guides, partial scores, corrections, classifications, retries, cross-attempt history and v3 backups.');
+
+
+const before=JSON.stringify([...stored]);
+location.search='?trial=marking';location.hash='result';core=session();s=core.getState();
+assert.equal(s.log.length,1);
+assert.equal(core.reportTotals(s.log[0]).pending,4);
+assert.equal(core.matchingAnswers(s.log[0]).length,2);
+assert.ok(stub('#app').innerHTML.includes('自评体验'));
+core.applyMark(s.log[0],'C2020chu-47',makeMark(0,true));core.save();
+assert.ok(s.errors['C2020chu-47']);
+assert.equal(JSON.stringify([...stored]),before);
+location.search='';core=session();
+assert.ok(!stub('#app').innerHTML.includes('自评体验'));
+assert.equal(JSON.stringify([...stored]),before);
+console.log('Verified that the marking trial never writes to the learner’s records.');

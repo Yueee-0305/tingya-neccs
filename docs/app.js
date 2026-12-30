@@ -52,8 +52,9 @@ for(const p of cPapers)papers[p.code]=p;
 const cVocab=cQuestions.filter(q=>q.part===1);
 const index=Object.fromEntries([...BANK,...originals,...cQuestions].map(q=>[q.id,q])),uniq=a=>[...new Set(a)],pct=(n,d)=>d?Math.round(n*100/d)+'%':'—',fresh=()=>({name:'同学',group:'A',goal:10,log:[],errors:{},words:[],sets:[],drafts:{},reviews:[],work:null,auto:true,listen:{},visits:{},saved:{},timestamps:{}});
 const STORE='tingya-neccs.progress.v3';
-let state=fresh(),canSave=true;
-try{Object.assign(state,JSON.parse(localStorage.getItem(STORE)||'{}'))}catch(e){canSave=false}
+const trialMode=location.search==='?trial=marking';
+let state=trialMode?markingExample():fresh(),canSave=true;
+if(!trialMode)try{Object.assign(state,JSON.parse(localStorage.getItem(STORE)||'{}'))}catch(e){canSave=false}
 let timer;function toast(s){clearTimeout(timer);$('#toast').textContent=s;$('#toast').classList.add('show');timer=setTimeout(()=>$('#toast').classList.remove('show'),2800)}
 let synced=JSON.parse(JSON.stringify(state));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -62,11 +63,14 @@ function mergeChanges(local,base,latest){
  if(same(latest,base))return local;
  if(Array.isArray(local)&&Array.isArray(base)&&Array.isArray(latest)){
    if([...local,...base,...latest].every(x=>typeof x==='string'))return uniq([...local,...latest]);
+   if([...local,...base,...latest].every(x=>typeof x==='number'))return local;
    const key=x=>String(x.t??x.id);
    const obj=a=>Object.fromEntries(a.map(v=>[key(v),v]));
    return Object.values(mergeChanges(obj(local),obj(base),obj(latest))).sort((a,b)=>b.t-a.t);
  }
  if([local,base,latest].every(x=>x&&typeof x==='object'&&!Array.isArray(x))){
+  // A score, its component values and its notes form a single revision.
+  if(Object.hasOwn(local,'archive')&&Object.hasOwn(local,'points'))return local;
   const out={};
   for(const k of uniq([...Object.keys(latest),...Object.keys(local),...Object.keys(base)])){
    if(['__proto__','constructor','prototype'].includes(k))continue;
@@ -77,22 +81,23 @@ function mergeChanges(local,base,latest){
  return local
 }
 function save(force=false){
+ if(trialMode)return;
  try{
   const live=localStorage.getItem(STORE);
-  if(live&&!force&&!same(JSON.parse(live),synced))state=mergeChanges(state,synced,JSON.parse(live));
+  if(live&&!force&&!same(JSON.parse(live),synced)){state=mergeChanges(state,synced,JSON.parse(live));refreshMarkedReports(state)}
   const newData=JSON.stringify(state);
   if(newData!==live)localStorage.setItem(STORE,newData);
   synced=JSON.parse(newData);canSave=true;
  }catch(e){canSave=false;toast('浏览器存储空间不足，请先导出学习记录。')}
 }
 window.addEventListener('storage',ev=>{
- if(ev.key!==STORE||!ev.newValue)return;
+ if(trialMode||ev.key!==STORE||!ev.newValue)return;
  try{
   const next=JSON.parse(ev.newValue);const oldWork=state.work,oldGroup=state.group;
-  state=mergeChanges(state,synced,next);synced=JSON.parse(ev.newValue);
+  state=mergeChanges(state,synced,next);refreshMarkedReports(state);synced=JSON.parse(ev.newValue);
   if(!state.work)sessionStart=0;
   if(modal.open||here()==='ai'||here()==='listen'||here()==='cards')return;
-  if((here()==='test'&&!same(state.work,oldWork))||['home','history','notes','errors','words','bank','papers'].includes(here())||oldGroup!==state.group)render(false);
+  if((here()==='test'&&!same(state.work,oldWork))||['home','history','result','notes','errors','words','bank','papers'].includes(here())||oldGroup!==state.group)render(false);
  }catch{}
 });
 function dialog(title,content){if(modal.open)modal.close();modal.innerHTML=`<div class="bar"><h2>${safe(title)}</h2>${iconBtn('close','close','关闭')}</div>${content}`;modal.showModal();modal.scrollTop=0}
@@ -102,7 +107,7 @@ const nav=(page)=>{modal.close();if(here()===page)render();else location.hash=pa
 function header(page){
  let active={papers:'bank',test:'bank',result:'bank',words:'notes',errors:'notes',cards:'notes',report:'ai'}[page]||page;
  const navItems=Object.entries(tabName).slice(0,5);
- const current=page==='papers'||(page==='test'&&index[state.work?.ids[state.work.i]]?.key)?'C':state.group;
+ const current=page==='papers'||(page==='test'&&index[state.work?.ids[state.work.i]]?.key)||(page==='result'&&selectedReport()?.ids.some(id=>index[id].key))?'C':state.group;
  $('#hdr').innerHTML=`<div class="container headin">
  <a href="#home" class="brand"><img src="assets/mark.svg" width="39" height="39" alt=""><strong>听芽</strong><span>NECCS</span></a>
  <nav aria-label="主导航">${navItems.map(([k,t])=>`<a href="#${k}" ${active===k?'aria-current="page"':''}>${t}</a>`).join('')}</nav>
@@ -123,7 +128,7 @@ function progress(){
  const {score,total,possible,sec}=stat(),f=Math.min(total/state.goal,1);
  return `<aside class="box progress">${hbar('今日学习','goal',ic('edit',17)+'调整目标')}
  <div class="pgrid"><div class="ring" style="--progress:${f*360}deg"><div><div><strong>${total}</strong><span> / ${state.goal}</span></div><small>${f>=1?'目标达成':'答题目标'}</small></div></div>
- <div class="stats"><div>${tile('clock','blue',19)}<div><span>学习时长</span><b>${sec>0&&sec<60?Math.ceil(sec)+' <small>秒</small>':Math.floor(sec/60)+' <small>分钟</small>'}</b></div></div><div>${tile('target','green',19)}<div><span>答题正确率</span><b>${pct(score,possible)}</b></div></div></div></div>${weekly()}</aside>`;
+ <div class="stats"><div>${tile('clock','blue',19)}<div><span>学习时长</span><b>${sec>0&&sec<60?Math.ceil(sec)+' <small>秒</small>':Math.floor(sec/60)+' <small>分钟</small>'}</b></div></div><div>${tile('target','green',19)}<div><span>练习得分率</span><b>${pct(score,possible)}</b></div></div></div></div>${weekly()}</aside>`;
 }
 function recommended(list,compact=false){
  const seen=doneIds();
@@ -168,7 +173,7 @@ function bank(){
 }
 
 
-let sessionStart=0,pending=null,resultID='',mode='one',filterWrong=false;
+let sessionStart=0,pending=null,resultID='',mode='one',resultFilter='all';
 function startTest(qs,name='综合练习',force=false,ori=false){
  if(!qs.length)return toast('没有符合条件的题目');
  const ids=qs.map(q=>q.id),old=state.work;
@@ -201,7 +206,7 @@ function test(){
  const q=index[w.ids[w.i]],a=w.a[q.id],count=Object.keys(w.a).length,flag=w.flag.includes(q.id);
  const hasPaper=w.ids.some(id=>index[id].key),origSheet=w.ids.every(id=>index[id].ori),sheet=mode==='sheet',prev=btn('move:-1',ic('left',16)+'上一题','secondary',!w.i?'disabled':''),last=w.i===w.ids.length-1;
  return `<div class="bar wrap testhead">${btn(hasPaper?'nav:papers':'nav:bank',ic('left',18)+'保存并退出','link')}<span class="row">${ic('clock',17)}<span id="clock">${clock(elapsed())}</span></span></div>`+
- pTitle(safe(w.title),`已答 <span id="workCount">${count}</span> / ${w.ids.length} 题　·　${hasPaper?'计分题每题 1 分':'每题 1 分'}`,seg([['one','逐题模式'],['sheet','答题卡']],mode,'mode'))+
+ pTitle(safe(w.title),`已答 <span id="workCount">${count}</span> / ${w.ids.length} 题　·　${hasPaper?'卷面 '+w.ids.reduce((sum,id)=>sum+questionPoints(index[id]),0)+' 分':'每题 1 分'}`,seg([['one','逐题模式'],['sheet','答题卡']],mode,'mode'))+
  `<div class="testbar"><i id="workProgress" style="width:${count/w.ids.length*100}%"></i></div>`+
  (sheet?`<section class="box panel">${hbar('答题卡','mode:one','返回第 '+(w.i+1)+' 题')}
  <p class="muted">${origSheet?'对照纸质或电子原卷，直接填入选项。':'点击题号查看题目，也可在此直接作答。'}</p>
@@ -209,7 +214,7 @@ function test(){
  ${w.ids.map((id,i)=>{
    const item=index[id],answered=w.a[id]!=null;
    const title=item.key?item.title+' · 第 '+item.n+' 题':item.stem;
-   const subtitle=item.key?item.tag+(item.self?' · 自评':''):item.year?`${item.year} ${item.group} 类 · 第 ${item.n} 题`:'';
+   const subtitle=item.key?item.tag+' · '+questionPoints(item)+' 分'+(item.self?' · 自评':''):item.year?`${item.year} ${item.group} 类 · 第 ${item.n} 题`:'';
    return `<div class="answer-row">
     ${btn('goto:'+i,`${i+1}${w.flag.includes(id)?ic('flag',13):''}`,'num '+(answered?'active':''))}
     <div class="grow">${btn('goto:'+i,safe(title),'excerpt')}<small>${safe(subtitle)}</small></div>
@@ -222,51 +227,58 @@ function test(){
  <aside class="box panel side">${hbar('答题进度','mode:sheet','答题卡') }<div class="nums">${w.ids.map((id,i)=>btn('goto:'+i,i+1,'num '+(w.a[id]!=null?'active ':'')+(w.i===i?'now ':'')+(w.flag.includes(id)?'flagged':''))).join('')}</div><div class="legend">已答 ${count}　未答 ${w.ids.length-count}　标记 ${w.flag.length}</div>${btn('submit','交卷评分','secondary full')}</aside></div>`)
 }
 function finish(){
- if(!state.work)return;updateTiming();const w=state.work;if(!w)return;modal.close();let n=0,max=0;
+ if(!state.work)return;updateTiming();const w=state.work;if(!w)return;modal.close();
  for(const id of w.ids){
    const a=w.a[id],q=index[id];
-   if(!gradeEligible(q,a))continue;
-   max++;
-   if(a===q.answer){n++;continue}
    if(!countsError(q,a))continue;
    let old=state.errors[id]||{};
    state.errors[id]={id,a:a??null,t:Date.now(),count:(old.count||0)+1,known:false,set:old.set||q.tag};
  }
- let r={...w,t:Date.now(),score:n,max,sec:Math.floor(w.sec),done:Object.keys(w.a).length};
- state.log.unshift(r);state.work=null;filterWrong=false;resultID=r.t;save();nav('result');
+ const r={...w,t:Math.max(Date.now(),(state.log[0]?.t||0)+1),scheme:'paper',marks:{},sec:Math.floor(w.sec),done:Object.keys(w.a).length};
+ updateTotals(r);
+ state.log.unshift(r);state.work=null;resultFilter='all';resultID=r.t;save();nav('result?at='+r.t);
 }
 const metric=(k,v)=>`<div><strong>${v}</strong><span>${k}</span></div>`;
 function results(){
- const r=state.log.find(r=>r.t===resultID)||state.log[0];if(!r)return empty('history','还没有练习记录','完成一组客观题后可以查看解析。','nav:bank','前往题库');
- const qs=r.ids.map(id=>index[id]).filter(Boolean);
- const max=maxPoints(r),wrong=qs.filter(q=>countsError(q,r.a[q.id])),skipped=qs.filter(q=>r.a[q.id]==null);
- const hasPaper=qs.some(q=>q.key),self=qs.filter(q=>q.self).length,excluded=qs.length-self-max;
- const summary=hasPaper?
-   `${r.done} / ${qs.length} 题已答 · 错题 ${wrong.length} 道已归档 · ${self} 道自评${excluded?' · 跳过听力 '+excluded+' 道':''}`:
-   wrong.length?`错题 ${r.done-r.score} 道，未答 ${qs.length-r.done} 道，均已归档。`:'全部答对了！';
+ const r=selectedReport();
+ if(!r)return empty('history','还没有练习记录','完成一组练习后可以查看解析。','nav:bank','前往题库');
+ const qs=r.ids.map(id=>index[id]).filter(Boolean), totals=reportTotals(r);
+ const wrong=qs.filter(q=>isLoss(r,q)),skipped=qs.filter(q=>r.a[q.id]==null);
+ const hasPaper=qs.some(q=>q.key),self=qs.filter(q=>q.self).length;
+ const filters=[['all','全部 '+qs.length]];
+ if(totals.pending)filters.push(['pending','待自评 '+totals.pending]);
+ if(totals.marked)filters.push(['marked','已自评 '+totals.marked]);
+ if(wrong.length)filters.push(['wrong','错题 '+wrong.length]);
+ if(!filters.some(([k])=>k===resultFilter))resultFilter='all';
  return pTitle('练习报告',safe(r.title),btn('nav:history',ic('history',18)+'练习记录','secondary'))+
- `<div class="box panel"><div class="metrics">${metric('练习得分',max?`${r.score}<small> / ${max}</small>`:'—')}${metric('正确率',pct(r.score,max))}${metric('答题用时',clock(r.sec))}</div>
- <div class="bar wrap"><span class="muted">${summary}</span><div class="row wrap">
+ `<div class="box panel result-panel"><div class="metrics">
+   ${metric(totals.pending?'已评得分':'练习得分',totals.max?`${totals.score}<small> / ${totals.max}</small>`:'—')}
+   ${metric('正确率',pct(totals.correct,totals.graded))}
+   ${hasPaper?metric('得分率',pct(totals.score,totals.max)):''}
+   ${metric('答题用时',clock(r.sec))}
+ </div>
+ ${self?markSummary(r,totals):''}
+ <div class="bar wrap"><span class="muted">${r.done} / ${qs.length} 题已答 · ${wrong.length} 道错题${skipped.length?' · 未答 '+skipped.length+' 道':''}</span><div class="row wrap">
  ${btn('retry:all','再练一次','secondary small')}
  ${skipped.length&&hasPaper?btn('retry:miss','补做未答 ('+skipped.length+')','secondary small'):''}
  ${wrong.length?btn('retry:wrong',`重练错题 (${wrong.length})`,'primary small'):''}</div></div>
  ${hasPaper?`<div class="bar wrap c-info">${btn('nav:papers',ic('left',15)+'返回 C 类真题','link')}${btn('examInfo','题源与评分说明','link')}</div>`:''}</div>`+
- `<section class="section">${hbar('答案与解析',wrong.length?'onlyWrong':'',wrong.length?(filterWrong?'查看全部':'只看错题'):'')}
+ `<section class="section"><div class="bar wrap"><h2>答案与解析</h2>${filters.length>1?seg(filters,resultFilter,'resultFilter'):''}</div>
  ${qs.map((q,i)=>{
     const a=r.a[q.id],ok=a===q.answer;
-    if(filterWrong&&!countsError(q,a))return '';
-    const status=q.self?'自评':a==null?'未答':ok?'正确':'错误';
-    return `<article class="box panel answer"><h3>第 ${i+1} 题　${chip(status,q.self?'purple':ok?'green':a==null?'':'red')}</h3>
+    if(resultFilter==='wrong'&&!isLoss(r,q)||resultFilter==='pending'&&!pendingMark(r,q)||resultFilter==='marked'&&!hasMark(r,q.id))return '';
+    const status=q.self?selfStatus(r,q):chip(a==null?'未答':ok?'正确':'错误',ok?'green':a==null?'':'red');
+    return `<article class="box panel answer"><h3>第 ${i+1} 题　${status}</h3>
       ${questionHeader(q)}${stem(q)}
       ${q.key||q.ori?'':`<div class="miniopts">${q.opts.map((x,j)=>`<span class="${q.answer===j?'greenTxt':a===j?'redTxt':''}">${options[j]}. ${safe(x)}</span>`).join('')}</div>`}
-      ${explain(q,a)}</article>`
+      ${explain(q,a)}${q.self?markActions(r,q):''}</article>`
  }).join('')}</section>`
 }
 function seg(args,active,action){return `<div class="seg">${args.map(([k,t])=>btn(action+':'+k,t,k===active?'on':'',`aria-pressed="${k===active}"`)).join('')}</div>`}
 function historyPage(){
  const rs=[...state.log,...state.reviews].sort((a,b)=>b.t-a.t);
  return pTitle('练习记录','本设备的答题与批改报告',btn('data',ic('download',17)+'备份与恢复','secondary'))+
- (rs.length?`<div class="box list">${rs.map(r=>btn((r.ids?'result':'report')+':'+r.t,`${tile(r.ids?'file':'magic',r.ids?'blue':'purple')}<span class="grow"><b>${safe(r.title)}</b><small>${new Date(r.t).toLocaleString('zh-CN',{hour12:false})}${r.ids?' · 用时 '+clock(r.sec):' · '+safe(r.engine)}</small></span><b>${r.ids&&!maxPoints(r)?'自评':r.score+' / '+(r.ids?maxPoints(r):r.max)}</b>${ic('right',16)}`,'bookrow')).join('')}</div>`:empty('history','还没有练习记录','交卷或完成写译批改后，报告会保存在这里。','nav:bank','开始练习'))
+ (rs.length?`<div class="box list">${rs.map(r=>btn((r.ids?'result':'report')+':'+r.t,`${tile(r.ids?'file':'magic',r.ids?'blue':'purple')}<span class="grow"><b>${safe(r.title)}</b><small>${new Date(r.t).toLocaleString('zh-CN',{hour12:false})}${r.ids?' · 用时 '+clock(r.sec)+pendingText(r):' · '+safe(r.engine)}</small></span><b>${r.ids&&!maxPoints(r)?(r.done?'待自评':'未计分'):r.score+' / '+(r.ids?maxPoints(r):r.max)}</b>${ic('right',16)}`,'bookrow')).join('')}</div>`:empty('history','还没有练习记录','交卷或完成写译批改后，报告会保存在这里。','nav:bank','开始练习'))
 }
 
 
@@ -342,24 +354,32 @@ document.addEventListener('pointerup',e=>{
  if(txt&&l.contains(s.anchorNode)&&l.contains(s.focusNode)&&/[a-z]/i.test(txt)){selectionWait=Date.now();wordDialog(txt,+l.dataset.line);s.removeAllRanges()}
 });
 function say(t){if(!('speechSynthesis'in window))return toast('当前浏览器不支持单词朗读');speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.88;u.onerror=()=>toast('设备暂无可用英文语音');speechSynthesis.speak(u)}
-let bookFilter='',mastered='todo',cardIds=[],ci=0,flipped=false,editing=null;
+let bookFilter='',mistakeReason='',mistakeType='',mastered='todo',cardIds=[],ci=0,flipped=false,editing=null;
 const bookTabs=(k)=>seg([['notes','复习概览'],['errors','错题本'],['words','生词本']],k,'nav');
 function notes(){
  const weak={};
- for(let r of state.log)for(let id of r.ids){const q=index[id];if(!q||!gradeEligible(q,r.a[id])||(q.key&&r.a[id]==null))continue;const m=weak[q.tag]??={total:0,error:0};m.total++;if(r.a[id]!==q.answer)m.error++}
+ for(let r of state.log)for(let id of r.ids){const q=index[id];if(!q||!canScore(r,q)||(q.key&&!q.self&&r.a[id]==null))continue;const m=weak[q.tag]??={total:0,error:0};m.total++;if(isLoss(r,q))m.error++}
  const sorted=Object.entries(weak).filter(([k,m])=>m.error).sort((a,b)=>b[1].error/b[1].total-a[1].error/a[1].total||b[1].error-a[1].error);
  return pTitle('复习本','按考点回顾错题，按合集巩固词汇。',bookTabs('notes'))+
- `<div class="split"><section>${hbar('薄弱考点')}${sorted.length?`<div class="box panel"><small>按历史错误率排序，历年套卷只统计已答的计分题。</small>${sorted.map(([k,m])=>`<div class="weak"><div class="grow"><div class="bar"><b>${safe(k)}</b><small>错 ${m.error} / ${m.total} 题　${pct(m.error,m.total)}</small></div><div class="testbar"><i style="width:${100*m.error/m.total}%"></i></div></div>${btn('weak:'+k,'针对练习','secondary small')}</div>`).join('')}</div>`:empty('target','目前没有薄弱考点','交卷后，出错的考点会按错误率排列。','nav:bank','去做题')}</section><aside>${hbar('我的合集')}${notebooks()}</aside></div>`
+ `<div class="split"><section>${hbar('薄弱考点')}${sorted.length?`<div class="box panel"><small>按历史错误率排序。已自评题未得满分按失分统计，待评题不计入。</small>${sorted.map(([k,m])=>`<div class="weak"><div class="grow"><div class="bar"><b>${safe(k)}</b><small>错 ${m.error} / ${m.total} 题　${pct(m.error,m.total)}</small></div><div class="testbar"><i style="width:${100*m.error/m.total}%"></i></div></div>${btn('weak:'+k,'针对练习','secondary small')}</div>`).join('')}</div>`:empty('target','目前没有薄弱考点','交卷后，出错的考点会按错误率排列。','nav:bank','去做题')}</section><aside>${hbar('我的合集')}${notebooks()}</aside></div>`
 }
 function getItems(k){return (k==='words'?state.words:Object.values(state.errors).filter(s=>index[s.id])).sort((a,b)=>b.t-a.t)}
-function selectedItems(k){return getItems(k).filter(e=>(!bookFilter||e.set===bookFilter)&&(mastered==='all'||e.known===(mastered==='done')))}
+function selectedItems(k){return getItems(k).filter(e=>(!bookFilter||e.set===bookFilter)&&
+ (k==='words'||((!mistakeReason||e.reason===mistakeReason)&&(!mistakeType||index[e.id].type===mistakeType)))&&(mastered==='all'||e.known===(mastered==='done')))}
 function bookPage(k){
- const words=k==='words',items=getItems(k),list=selectedItems(k);
+ const words=k==='words',items=getItems(k);
  const choices=uniq([...items.map(it=>it.set),...state.sets]);if(!choices.includes(bookFilter))bookFilter='';
- return pTitle(words?'生词本':'错题本',words?'查词时保存释义和原句，可用闪卡复习。':'自动收录错题，默认按考点归类。历年套卷的未答题可在报告中补做。',bookTabs(k))+
- `<section class="box panel bar wrap"><div class="row wrap">${field('set',[['','全部合集'],...choices],bookFilter,'选择合集')}${field('status',[['todo','待复习'],['done','已掌握'],['all','全部状态']],mastered,'掌握情况')}${btn('newSet',ic('plus',16)+'新建合集','link')}</div>${btn('review',words?'闪卡复习 · '+list.length:'重练本组 · '+list.length,'primary small',list.length?'':'disabled')}</section>
- <div class="section">${list.length?list.map(e=>`<article class="box panel record"><div class="bar wrap">${btn('editSet:'+e.id,ic('folder',16)+safe(e.set)+ic('down',14),'link')}<div class="row">${!words?`<small>累计错 ${e.count} 次</small>`:''}${btn('known:'+e.id,ic(e.known?'loop':'check',16)+(e.known?'移回待复习':'标为掌握'),'secondary small')}${iconBtn('delete:'+e.id,'trash','删除记录')}</div></div>
- ${words?`<div class="row"><h2>${safe(e.word)}</h2>${iconBtn('read:'+e.id,'speaker','朗读单词')}</div><p class="meaning">${safe(e.trans)}</p><div class="quote">${safe(e.en)}<p>${safe(e.zh)}</p></div>`:`${questionHeader(index[e.id])}${stem(index[e.id])}<details><summary>查看答案与解析</summary>${explain(index[e.id],e.a)}</details>${btn('single:'+e.id,'重做这道题','link')}`}</article>`).join(''):empty(words?'word':'error',items.length?'当前筛选下没有内容':words?'还没有生词':'还没有错题',words?'在听力字幕中点选或划选词汇，即可收录。':'交卷后，错题会按考点归档。',words?'nav:listen':'nav:bank',words?'去精听':'去练习')}</div>`
+ const reasons=uniq(items.map(it=>it.reason).filter(Boolean)),types=words?[]:uniq(items.map(it=>index[it.id].type));
+ if(!reasons.includes(mistakeReason))mistakeReason='';
+ if(!types.includes(mistakeType))mistakeType='';
+ const list=selectedItems(k);
+ return pTitle(words?'生词本':'错题本',words?'查词时保存释义和原句，可用闪卡复习。':'按题型、错因或合集复习。自评题可随时修改分数和订正笔记。',bookTabs(k))+
+ `<section class="box panel bar wrap book-filters"><div class="row wrap">
+ ${words?'':field('mistakeType',[['','全部题型'],...types],mistakeType,'按题型筛选')}
+ ${!reasons.length?'':field('mistakeReason',[['','全部错因'],...reasons],mistakeReason,'按错因筛选')}
+ ${field('set',[['','全部合集'],...choices],bookFilter,'选择合集')}${field('status',[['todo','待复习'],['done','已掌握'],['all','全部状态']],mastered,'掌握情况')}${btn('newSet',ic('plus',16)+'新建合集','link')}</div>${btn('review',words?'闪卡复习 · '+list.length:'重练本组 · '+list.length,'primary small',list.length?'':'disabled')}</section>
+ <div class="section">${list.length?list.map(e=>`<article class="box panel record"><div class="bar wrap">${btn('editSet:'+e.id,ic('folder',16)+safe(e.set)+ic('down',14),'link')}<div class="row">${!words&&e.count?`<small>累计错 ${e.count} 次</small>`:''}${btn('known:'+e.id,ic(e.known?'loop':'check',16)+(e.known?'移回待复习':'标为掌握'),'secondary small')}${iconBtn('delete:'+e.id,'trash','删除记录')}</div></div>
+ ${words?`<div class="row"><h2>${safe(e.word)}</h2>${iconBtn('read:'+e.id,'speaker','朗读单词')}</div><p class="meaning">${safe(e.trans)}</p><div class="quote">${safe(e.en)}<p>${safe(e.zh)}</p></div>`:`${questionHeader(index[e.id])}${mistakeSummary(index[e.id],e)}${stem(index[e.id])}<details><summary>查看答案与解析</summary>${explain(index[e.id],e.a)}</details>${btn('single:'+e.id,'重做这道题','link')}`}</article>`).join(''):empty(words?'word':'error',items.length?'当前筛选下没有内容':words?'还没有生词':'还没有错题',words?'在听力字幕中点选或划选词汇，即可收录。':'交卷后，错题会按考点归档。',words?'nav:listen':'nav:bank',words?'去精听':'去练习')}</div>`
 }
 function setDialog(id){
  editing=id||null;const item=getItems(here()).find(i=>i.id===id);
@@ -436,15 +456,15 @@ function validateData(v){
  if(!Object.values(s.visits).every(Number.isFinite)||!Object.values(s.drafts).every(t=>typeof t==='string'))throw Error();
  for(const w of [...s.log,...s.work?[s.work]:[]]){
   if(!Number.isInteger(w.i)||w.ids.some(id=>typeof id!=='string')||!w.ids.every(id=>w.a[id]==null||(index[id].opts.length?(Number.isInteger(w.a[id])&&w.a[id]>=0&&w.a[id]<index[id].opts.length):(typeof w.a[id]==='string'&&w.a[id].length<=12000))))throw Error();
-  if(s.log.includes(w)&&w.max!=null&&w.max!==w.ids.filter(id=>gradeEligible(index[id],w.a[id])).length)throw Error();
+  if(s.log.includes(w))validateMarks(w);else if(w.scheme||w.marks)throw Error();
   if(s.log.includes(w)&&(!Number.isInteger(w.done)||w.done<0||w.done>w.ids.length))throw Error();
  }
  for(const a of Object.values(s.errors))if(!Number.isFinite(a.count))throw Error();
  if(!s.sets.every(v=>typeof v==='string')||!s.reviews.every(r=>r.notes.every(n=>n&&typeof n.text==='string'&&typeof n.s==='string')))throw Error();
- return Object.assign(fresh(),s)
+ refreshMarkedReports(s);return Object.assign(fresh(),s)
 }
 function dataDialog(){
- dialog('备份与恢复',`<p>导出答题进度、作答内容、报告和合集为一个文件。在另一台设备导入即可继续练习。请妥善保管备份。</p><div class="actions">${btn('export',ic('download',17)+'导出备份','primary')}${btn('import',ic('upload',17)+'导入备份','secondary')}</div><input id="backup" type="file" accept="application/json,.json" hidden>`)
+ dialog('备份与恢复',`<p>导出答题进度、作答内容、自评分数、订正笔记、报告和合集为一个文件。在另一台设备导入即可继续练习。请妥善保管备份。</p><div class="actions">${btn('export',ic('download',17)+'导出备份','primary')}${btn('import',ic('upload',17)+'导入备份','secondary')}</div><input id="backup" type="file" accept="application/json,.json" hidden>`)
  $('#backup').onchange=async e=>{
   try{const f=e.target.files[0];if(!f)return;if(f.size>5500000)throw Error();incoming=validateData(JSON.parse(await f.text()));
     dialog('确认恢复备份',`<p>备份含 ${incoming.log.length} 次答题、${incoming.reviews.length} 次批改、${incoming.words.length} 个生词。恢复将覆盖本设备现有记录。</p><div class="row wrap">${btn('export','先导出现有记录','secondary')}${btn('restore','确认覆盖','danger')}</div>`)
@@ -453,14 +473,22 @@ function dataDialog(){
 }
 function navigate(arg){
  if(arg==='write'||arg==='translate'){promptID=arg==='write'?0:3;arg='ai'}
- if(arg==='words'||arg==='errors'){bookFilter='';mastered='todo'}
+ if(arg==='words'||arg==='errors'){bookFilter='';mistakeReason='';mistakeType='';mastered='todo'}
  nav(arg);
 }
 function run(action){
  const [k,x,y]=action.split(':'),w=state.work,page=here(),q=w?index[w.ids[w.i]]:null;
  switch(k){
  case 'nav':return navigate(x);
- case 'close':return modal.close();
+ case 'close':marking=null;return modal.close();
+ case 'mark':case 'collectMark':return openMark(x,null,k==='collectMark');
+ case 'openMark':return openMark(y,+x);
+ case 'preset':$('#markPoints').value=x;return markInput($('#markPoints'));
+ case 'saveMark':case 'saveNext':return commitMark(k==='saveNext');
+ case 'clearMark':return commitMark(false,true);
+ case 'matchMarks':return reviewMatches();
+ case 'confirmMatches':return confirmMatches(x);
+ case 'resultFilter':resultFilter=x;return render(false);
  case 'group':return dialog('选择竞赛组别',`<p>切换后会保留所有组别的练习记录。</p>${Object.entries(groupNames).map(([key,t])=>btn('choose:'+key,`<b>${key} 类</b><span class="grow">${t}</span>${key===state.group?ic('check',18):''}`,'bookrow '+(key===state.group?'accent':''))).join('')}<p class="micro muted">具体参赛资格请以 ${external(official,'大英赛官网')} 和所在学校通知为准。</p>`);
  case 'choose':state.group=x;save();filters={year:'',type:'',tag:'',source:''};modal.close();if(['test','result','papers'].includes(page))nav('bank');else render(false);return;
  case 'goal':dialog('每日答题目标',`<form id="goalForm"><label class="formlabel">每天完成几道题<input id="newGoal" value="${state.goal}" min="1" max="200" type="number" required></label><button class="primary full">保存目标</button></form>`);$('#goalForm').onsubmit=e=>{e.preventDefault();state.goal=+$('#newGoal').value;save();modal.close();render(false);toast('目标已更新')};return;
@@ -498,12 +526,11 @@ function run(action){
  if(currentAudio)currentAudio.pause();render(false);if(pos&&$('.testaudio')){$('.testaudio').currentTime=pos;if(active)$('.testaudio').play().catch(()=>{})}return}
  case 'flag':if(w.flag.includes(q.id))w.flag=w.flag.filter(id=>id!==q.id);else w.flag.push(q.id);save();return render(false);
  case 'goto':case 'move':w.i=Math.min(w.ids.length-1,Math.max(0,k==='goto'?+x:w.i+(+x)));mode='one';save();return render();
- case 'submit':{let missing=w.ids.length-Object.keys(w.a).length;if(!missing)return finish();return dialog('还有 '+missing+' 题未作答',`<p>${w.ids.some(id=>index[id].key)?'笔试客观题未答计零。自评题和跳过的听力不计分，套卷未答题可在报告中补做。':'交卷后，未答题将按错误计入本次成绩，并收入错题本。'}</p><div class="row wrap">${btn('goMissing','继续答题','secondary')}${btn('finish','确认交卷','primary')}</div>`)}
+ case 'submit':{let missing=w.ids.length-Object.keys(w.a).length;if(!missing)return finish();return dialog('还有 '+missing+' 题未作答',`<p>${w.ids.some(id=>index[id].key)?'未答笔试客观题计零。未评分的自评题和跳过的听力暂不计分，可在报告中补做或补评。':'交卷后，未答题将按错误计入本次成绩，并收入错题本。'}</p><div class="row wrap">${btn('goMissing','继续答题','secondary')}${btn('finish','确认交卷','primary')}</div>`)}
  case 'goMissing':modal.close();w.i=w.ids.findIndex(id=>w.a[id]==null);mode='one';return render();
  case 'finish':return finish();
- case 'result':resultID=+x;filterWrong=false;return nav('result');
- case 'onlyWrong':filterWrong=!filterWrong;return render(false);
- case 'retry':{const r=state.log.find(l=>l.t===resultID)||state.log[0];return startTest(r.ids.map(id=>index[id]).filter(i=>x==='all'||(x==='miss'?r.a[i.id]==null:countsError(i,r.a[i.id]))),x==='all'?r.title:x==='miss'?'补做未答':'错题重练')}
+ case 'result':resultID=+x;resultFilter='all';return nav('result?at='+x);
+ case 'retry':{const r=selectedReport();return startTest(r.ids.map(id=>index[id]).filter(i=>x==='all'||(x==='miss'?r.a[i.id]==null:isLoss(r,i))),x==='all'?r.title:x==='miss'?'补做未答':'错题重练')}
  case 'track':stopAudio();track=+x;return nav('listen');
  case 'play':one=false;if(playing.paused){if(playing.ended)playing.currentTime=0;resumeAudio()}else playing.pause();return;
  case 'jump':return seekLine(lineIndex+(+x));
@@ -515,12 +542,16 @@ function run(action){
  case 'speak':return say(wordInfo.word);
  case 'collect':return collectWord();
  case 'read':return say(state.words.find(w=>w.id===x).word);
- case 'weak':return startTest([...BANK,...cQuestions.filter(q=>!q.self&&(q.part===1||state.errors[q.id])),...originals.filter(q=>state.errors[q.id]&&!state.errors[q.id].known)].filter(q=>q.tag===x&&(q.group===state.group||q.group==='通用'||state.errors[q.id])),x+' · 针对练习');
+ case 'weak':{
+   const seen=new Set(state.log.flatMap(r=>r.ids.filter(id=>index[id].tag===x&&isLoss(r,index[id]))));
+   const qs=Object.values(index).filter(q=>q.tag===x&&(seen.has(q.id)||(!q.ori&&(!q.key||q.part===1)&&(q.group===state.group||q.group==='通用'))));
+   return startTest(qs.sort((a,b)=>Number(seen.has(b.id))-Number(seen.has(a.id))),x+' · 针对练习');
+ }
  case 'editSet':return setDialog(x);
  case 'newSet':return setDialog('');
  case 'known':{const i=getItems(page).find(o=>o.id===x);i.known=!i.known;save();render(false);toast(i.known?'已标为掌握':'已移回待复习');return}
  case 'delete':return dialog('移除记录',`<p>确定从${page==='words'?'生词本':'错题本'}中移除这条记录吗？练习报告不受影响。</p><div class="actions">${btn('close','取消','secondary')}${btn('remove:'+x,'移除','danger')}</div>`);
- case 'remove':if(page==='words')state.words=state.words.filter(w=>w.id!==x);else delete state.errors[x];save();modal.close();bookFilter='';return render(false);
+ case 'remove':if(page==='words')state.words=state.words.filter(w=>w.id!==x);else removeSelfError(x);save();modal.close();bookFilter='';return render(false);
  case 'single':return startTest([index[x]],'单题巩固');
  case 'review':if(page==='errors')return startTest(selectedItems(page).map(e=>index[e.id]),bookFilter||'错题重练');cardIds=selectedItems(page).map(e=>e.id);ci=0;flipped=false;return nav('cards');
  case 'flip':flipped=true;return render(false);
@@ -550,11 +581,13 @@ document.addEventListener('change',e=>{
  }
  if(Object.hasOwn(filters,k)){filters[k]=v;if(k==='type'||k==='year')filters.tag='';return render(false)}
  if(k==='rate'){rate=+v;if(playing)playing.playbackRate=rate}
+ if(k==='mistakeType'||k==='mistakeReason'){if(k==='mistakeType')mistakeType=v;else mistakeReason=v;return render(false)}
  if(k==='set'||k==='status'){if(k==='set')bookFilter=v;else mastered=v;render(false)}
  if(k==='prompt'){promptID=+v;render(false)}
  if(e.target.id==='auto'){state.auto=e.target.checked;save()}
 });
 document.addEventListener('input',e=>{
+ if(modal.open&&e.target.closest?.('.mark-sheet'))return markInput(e.target);
  if(e.target.id==='examText')return recordExamText(e.target.value);
  if(e.target.id==='answer'){const v=e.target.value,p=prompts[promptID];state.drafts[promptID]=v;save();$('#wordCount').textContent=countAnswer(p,v)+(p.type==='en'?' 字':' 词')+' · '+(canSave?'草稿已保存':'未保存')}
 });
@@ -570,11 +603,15 @@ document.addEventListener('keydown',e=>{
 });
 function render(top=true){
  if(modal.open)modal.close();const p=here();if(p!=='test')updateTiming();stopAudio();
- if(!modal.open&&modal.querySelector?.('.c-preview'))modal.innerHTML='';
+ if(p==='result'&&location.hash.startsWith('#result?at=')){
+   const t=Number(location.hash.slice(11));
+   if(t!==resultID){resultID=t;resultFilter='all'}
+ }
+ if(!modal.open&&modal.querySelector?.('.c-preview,.mark-sheet,.matches')){marking=null;modal.innerHTML=''}
  const prev=p==='test'?scanState():null;
  const routes={home,bank,papers:paperBank,test,result:results,listen,notes,history:historyPage,words:()=>bookPage('words'),errors:()=>bookPage('errors'),cards:flashcards,ai,report};
  header(p);
- app.innerHTML=(Object.hasOwn(routes,p)?routes[p]:home)();document.body.dataset.page=p;
+ app.innerHTML=(trialMode?'<div class="bar wrap trial-note"><span><strong>自评体验</strong>　示例作答与正式记录隔离，刷新后重置。</span><a class="link" href="./#papers">退出体验</a></div>':'')+(Object.hasOwn(routes,p)?routes[p]:home)();document.body.dataset.page=p;
  setupExamView();restoreScan(prev);
  if(p==='listen')setupAudio();if(p==='install')installDialog();
  if(top)window.scrollTo(0,0)
